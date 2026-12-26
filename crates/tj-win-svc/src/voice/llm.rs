@@ -238,6 +238,9 @@ pub fn run_text_ai_action(
                 }
             }
             "bullets" => "提炼这段文字的关键要点并整理为清晰的条目列表（- 开头）；若原文涵盖多个不同主题或类别，请先按主题简洁分组归类再列点。".into(),
+            "reply" => "把这段文字当作对方发来的消息，直接提供 3 条可直接发送的中文回复建议，分别对应：\n1. 礼貌专业：\n2. 轻松自然：\n3. 委婉缓冲：\n每条控制在 1~2 句，自然真实、不油腻、不输出多余解释。".into(),
+            "email" => "将这段口述内容整理为一封可直接发送的规范邮件（包含合适的称呼、清晰分段正文与礼貌落款，严禁输出 Markdown 星号或代码块）。".into(),
+            "todos" => "从这段文字中提取所有事项或安排，整理为清晰的待办清单（每行以 `- [ ] ` 开头，保留时间、负责人与关键细节）。".into(),
             _ => "润色并优化这段文字，使其更清晰自然。".into(),
         }
     };
@@ -253,6 +256,84 @@ pub fn run_text_ai_action(
         "rewrite"
     };
     call_chat_completion(cfg, op, &system, selected_text, 0.22, 14_000)
+}
+
+/// 口述句首快捷口令意图（对标 Superwhisper / 豆包自然口令，无需手动切换模式）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VoiceCommandIntent {
+    Translate { target_code: &'static str, body: String },
+    Email { body: String },
+    Todos { body: String },
+    Reply { body: String },
+}
+
+/// 严格匹配句首自然口令（需后接至少 2 个有效字符），绝不误伤普通对话。
+pub fn detect_voice_command(raw: &str) -> Option<VoiceCommandIntent> {
+    let trimmed = raw.trim();
+    if trimmed.chars().count() < 5 {
+        return None;
+    }
+    let clean_body = |rest: &str| -> Option<String> {
+        let mut s = rest.trim();
+        if let Some(after) = s.strip_prefix("一下") {
+            s = after;
+        }
+        let b = s
+            .trim_start_matches(|c: char| {
+                matches!(c, '：' | ':' | '，' | ',' | '。' | ' ' | '\t' | '说')
+            })
+            .trim();
+        (b.chars().count() >= 2).then(|| b.to_string())
+    };
+    const TRANS_PREFIXES: &[(&str, &str)] = &[
+        ("帮我翻译成英文", "en"),
+        ("帮我翻译成英语", "en"),
+        ("翻译成英文", "en"),
+        ("翻译成英语", "en"),
+        ("翻译为英文", "en"),
+        ("帮我翻译成中文", "zh"),
+        ("翻译成中文", "zh"),
+        ("帮我翻译成日语", "ja"),
+        ("帮我翻译成日文", "ja"),
+        ("翻译成日语", "ja"),
+        ("翻译成日文", "ja"),
+        ("帮我翻译成韩语", "ko"),
+        ("翻译成韩语", "ko"),
+        ("翻译成法语", "fr"),
+        ("翻译成德语", "de"),
+    ];
+    for &(prefix, code) in TRANS_PREFIXES {
+        if let Some(rest) = trimmed.strip_prefix(prefix) {
+            if let Some(body) = clean_body(rest) {
+                return Some(VoiceCommandIntent::Translate {
+                    target_code: code,
+                    body,
+                });
+            }
+        }
+    }
+    for prefix in ["帮我写一封邮件", "帮我写邮件", "写一封邮件", "写邮件", "发邮件"] {
+        if let Some(rest) = trimmed.strip_prefix(prefix) {
+            if let Some(body) = clean_body(rest) {
+                return Some(VoiceCommandIntent::Email { body });
+            }
+        }
+    }
+    for prefix in ["帮我列待办", "列待办", "记待办", "记个待办", "列清单", "列个清单"] {
+        if let Some(rest) = trimmed.strip_prefix(prefix) {
+            if let Some(body) = clean_body(rest) {
+                return Some(VoiceCommandIntent::Todos { body });
+            }
+        }
+    }
+    for prefix in ["帮我回复", "回复一下"] {
+        if let Some(rest) = trimmed.strip_prefix(prefix) {
+            if let Some(body) = clean_body(rest) {
+                return Some(VoiceCommandIntent::Reply { body });
+            }
+        }
+    }
+    None
 }
 
 /// 2. 语音翻译（先去口癖与改口，再直接输出地道目标语言）
@@ -689,6 +770,37 @@ mod tests {
         assert_eq!(short_lang_label("zh"), "中");
         assert_eq!(short_lang_label("ja"), "日");
         assert_eq!(short_lang_label("zh-tw"), "繁");
+    }
+
+    #[test]
+    fn detects_voice_commands_without_false_positives() {
+        assert_eq!(
+            detect_voice_command("翻译成英文：明天下午三点开会"),
+            Some(VoiceCommandIntent::Translate {
+                target_code: "en",
+                body: "明天下午三点开会".into()
+            })
+        );
+        assert_eq!(
+            detect_voice_command("写邮件，明天家里有事请假一天"),
+            Some(VoiceCommandIntent::Email {
+                body: "明天家里有事请假一天".into()
+            })
+        );
+        assert_eq!(
+            detect_voice_command("列待办 买牛奶和回复客户"),
+            Some(VoiceCommandIntent::Todos {
+                body: "买牛奶和回复客户".into()
+            })
+        );
+        assert_eq!(
+            detect_voice_command("帮我回复：这周实在排不开了"),
+            Some(VoiceCommandIntent::Reply {
+                body: "这周实在排不开了".into()
+            })
+        );
+        assert_eq!(detect_voice_command("我今天学习怎么写邮件"), None);
+        assert_eq!(detect_voice_command("翻译成英文"), None);
     }
 
     #[test]

@@ -161,6 +161,7 @@ const HOTKEY_CLIPBOARD_PANEL_ID: i32 = 102;
 const HOTKEY_AI_ACTION_ID: i32 = 103;
 const HOTKEY_VOICE_RETRY_ID: i32 = 104;
 const HOTKEY_RECORDER_TOGGLE_ID: i32 = 105;
+const HOTKEY_SUBTITLE_TOGGLE_ID: i32 = 106;
 const VERT_EXPAND_COLS: usize = 4;
 const TOOLS_MENU_COUNT: usize = 7;
 
@@ -199,6 +200,7 @@ const TRAY_CMD_TOGGLE_TOOLBAR: u32 = 2012;
 const TRAY_CMD_VOICE: u32 = 2013;
 const TRAY_CMD_UPDATES: u32 = 2014;
 const TRAY_CMD_RECORDER: u32 = 2015;
+const TRAY_CMD_SUBTITLE: u32 = 2016;
 
 /// 默认每页候选个数（对齐微信输入法 PC 版图一默认 9 个，可在功能面板切换 9/7/5）
 const DEFAULT_PAGE_SIZE: usize = 9;
@@ -4675,6 +4677,20 @@ impl ServiceCore {
                     toggle: None,
                 },
                 popup_menu::MenuEntry::Item {
+                    id: TRAY_CMD_SUBTITLE,
+                    label: if VOICE_CTRL.get().is_some_and(|v| v.subtitle_is_active()) {
+                        "关闭实时字幕"
+                    } else {
+                        "实时双语字幕"
+                    }
+                    .to_string(),
+                    shortcut: "Alt+B".to_string(),
+                    icon: popup_menu::MenuIcon::Panel,
+                    danger: false,
+                    checked: VOICE_CTRL.get().is_some_and(|v| v.subtitle_is_active()),
+                    toggle: None,
+                },
+                popup_menu::MenuEntry::Item {
                     id: TRAY_CMD_SNIPPETS,
                     label: "输入板".to_string(),
                     shortcut: prefs.panel_hotkey.clone(),
@@ -4821,6 +4837,11 @@ impl ServiceCore {
             TRAY_CMD_RECORDER => {
                 if let (Some(vc), Some(core)) = (VOICE_CTRL.get(), GLOBAL_CORE.get()) {
                     vc.recorder_toggle_hotkey(core);
+                }
+            }
+            TRAY_CMD_SUBTITLE => {
+                if let (Some(vc), Some(core)) = (VOICE_CTRL.get(), GLOBAL_CORE.get()) {
+                    vc.subtitle_toggle(core);
                 }
             }
             TRAY_CMD_CHINESE | TRAY_CMD_ENGLISH | TRAY_CMD_TOGGLE_CHINESE => {
@@ -5307,6 +5328,9 @@ fn main() -> Result<()> {
         }
         if let Ok(Some((mods, vk, _))) = parse_global_hotkey("Alt+N") {
             let _ = RegisterHotKey(hwnd, HOTKEY_RECORDER_TOGGLE_ID, mods, vk);
+        }
+        if let Ok(Some((mods, vk, _))) = parse_global_hotkey("Alt+B") {
+            let _ = RegisterHotKey(hwnd, HOTKEY_SUBTITLE_TOGGLE_ID, mods, vk);
         }
         SetTimer(hwnd, TIMER_FG_TRACK_ID, FG_TRACK_INTERVAL_MS, None);
         if let Ok(mut tr) = core.fg_tracker.lock() {

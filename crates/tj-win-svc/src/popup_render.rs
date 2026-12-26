@@ -4885,6 +4885,11 @@ pub(crate) unsafe extern "system" fn popup_wnd_proc(
                             vc.recorder_toggle_hotkey(&ctx.core);
                         }
                     }
+                    HOTKEY_SUBTITLE_TOGGLE_ID => {
+                        if let Some(vc) = VOICE_CTRL.get() {
+                            vc.subtitle_toggle(&ctx.core);
+                        }
+                    }
                     _ => {}
                 }
             }

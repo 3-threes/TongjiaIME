@@ -359,15 +359,15 @@ pub struct SegmentSplitter {
     speech_ms: u64,
     silence_ms: u64,
     noise_floor: f32,
+    min_speech_ms: u64,
+    silence_cut_ms: u64,
+    soft_max_ms: u64,
+    hard_max_ms: u64,
 }
 
 impl SegmentSplitter {
     const PRE_ROLL_SAMPLES: usize = (RECORDER_SAMPLE_RATE as usize) * 240 / 1000;
-    const MIN_SPEECH_MS: u64 = 520;
-    const SILENCE_CUT_MS: u64 = 950;
-    const SOFT_MAX_MS: u64 = 15_000;
-    const SOFT_PAUSE_MS: u64 = 300;
-    const HARD_MAX_MS: u64 = 22_000;
+    const SOFT_PAUSE_MS: u64 = 260;
 
     pub fn new(speaker: impl Into<String>) -> Self {
         Self {
@@ -379,6 +379,21 @@ impl SegmentSplitter {
             speech_ms: 0,
             silence_ms: 0,
             noise_floor: 0.006,
+            min_speech_ms: 520,
+            silence_cut_ms: 950,
+            soft_max_ms: 15_000,
+            hard_max_ms: 22_000,
+        }
+    }
+
+    /// 实时双语字幕条专用低延迟切分器：停顿 580ms 或持续 6.5 秒即出字，兼顾实时滚动与翻译完整度。
+    pub fn new_subtitle(speaker: impl Into<String>) -> Self {
+        Self {
+            min_speech_ms: 340,
+            silence_cut_ms: 580,
+            soft_max_ms: 5_000,
+            hard_max_ms: 7_500,
+            ..Self::new(speaker)
         }
     }
 
@@ -425,17 +440,17 @@ impl SegmentSplitter {
         }
 
         let total_ms = (self.buf.len() as u64) * 1000 / RECORDER_SAMPLE_RATE as u64;
-        let should_cut = (self.speech_ms >= Self::MIN_SPEECH_MS
-            && self.silence_ms >= Self::SILENCE_CUT_MS)
-            || (total_ms >= Self::SOFT_MAX_MS && self.silence_ms >= Self::SOFT_PAUSE_MS)
-            || total_ms >= Self::HARD_MAX_MS;
+        let should_cut = (self.speech_ms >= self.min_speech_ms
+            && self.silence_ms >= self.silence_cut_ms)
+            || (total_ms >= self.soft_max_ms && self.silence_ms >= Self::SOFT_PAUSE_MS)
+            || total_ms >= self.hard_max_ms;
 
         if should_cut {
             return self.take_chunk(now_ms);
         }
 
         // 仅短噪声脉冲随后又静默超过 1.2 秒，直接丢弃防误触发
-        if self.speech_ms < Self::MIN_SPEECH_MS && self.silence_ms >= 1_200 {
+        if self.speech_ms < self.min_speech_ms && self.silence_ms >= 1_200 {
             self.reset_state();
         }
         None

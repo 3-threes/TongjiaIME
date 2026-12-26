@@ -2844,6 +2844,14 @@ pub fn handle_settings_rpc(core: &Arc<ServiceCore>, action: &str, payload: &str)
             }
         }
 
+        "subtitle_toggle" => {
+            let Some(vc) = crate::VOICE_CTRL.get() else {
+                return err_json("语音服务未就绪");
+            };
+            vc.subtitle_toggle(core);
+            ok_json(&serde_json::json!({ "active": vc.subtitle_is_active() }))
+        }
+
         _ => err_json(format!("未知操作：{action}")),
     }
 }

@@ -336,6 +336,16 @@ struct ActiveRecorderHandle {
     worker: Option<thread::JoinHandle<()>>,
 }
 
+struct ActiveSubtitleHandle {
+    source_is_mic: bool,
+    target_lang: String,
+    original: String,
+    translated: String,
+    capture: Option<capture::StreamCaptureHandle>,
+    chunk_tx: Option<std::sync::mpsc::Sender<recorder::PendingSpeechChunk>>,
+    worker: Option<thread::JoinHandle<()>>,
+}
+
 pub struct VoiceController {
     data_dir: PathBuf,
     api_key_path: PathBuf,
@@ -345,6 +355,8 @@ pub struct VoiceController {
     styles: AiStyleStore,
     recorder_store: Arc<recorder::RecorderStore>,
     active_recorder: Mutex<Option<ActiveRecorderHandle>>,
+    active_subtitle: Mutex<Option<ActiveSubtitleHandle>>,
+    offline_nmt: crate::translate::OfflineNmtBackend,
     recent_audio: Mutex<VecDeque<CachedVoiceClip>>,
     next_clip_id: AtomicUsize,
     notify_hwnd: isize,
@@ -373,6 +385,7 @@ impl VoiceController {
         let history_path = prefs_dir.join("voice_history.jsonl");
         let styles_path = prefs_dir.join("ai_styles.json");
         let recordings_dir = prefs_dir.join("recordings");
+        let offline_nmt = crate::translate::OfflineNmtBackend::new(data_dir.clone());
         Self {
             data_dir,
             api_key_path,
@@ -382,6 +395,8 @@ impl VoiceController {
             styles: AiStyleStore::open(styles_path),
             recorder_store: Arc::new(recorder::RecorderStore::open(recordings_dir)),
             active_recorder: Mutex::new(None),
+            active_subtitle: Mutex::new(None),
+            offline_nmt,
             recent_audio: Mutex::new(VecDeque::with_capacity(MAX_RECENT_AUDIO_CLIPS)),
             next_clip_id: AtomicUsize::new(1),
             notify_hwnd,
@@ -940,9 +955,10 @@ impl VoiceController {
                 let mut actions = vec![
                     AiActionItem { key: "polish".into(), label: "润色".into(), custom_prompt: None },
                     AiActionItem { key: "concise".into(), label: "精简".into(), custom_prompt: None },
-                    AiActionItem { key: "formal".into(), label: "改正式".into(), custom_prompt: None },
+                    AiActionItem { key: "reply".into(), label: "帮回复".into(), custom_prompt: None },
                     AiActionItem { key: "translate".into(), label: "英↔中".into(), custom_prompt: None },
                     AiActionItem { key: "bullets".into(), label: "分条".into(), custom_prompt: None },
+                    AiActionItem { key: "voice_cmd".into(), label: "语音指令".into(), custom_prompt: None },
                 ];
                 for pack in this.styles.list().into_iter().take(2) {
                     actions.push(AiActionItem {
@@ -989,6 +1005,22 @@ impl VoiceController {
                 let Some(act) = s.actions.get(idx).cloned() else {
                     return;
                 };
+                if act.key == "voice_cmd" {
+                    let selected = s.source_text.clone();
+                    drop(g);
+                    if let Ok(mut st_clear) = this_act.ai_action_state.lock() {
+                        *st_clear = None;
+                    }
+                    hook::set_overlay_escape_active(false);
+                    overlay::hide();
+                    this_act.start_recording_with_mode(
+                        &core_act,
+                        VoiceSessionMode::Rewrite { selected },
+                        true,
+                        false,
+                    );
+                    return;
+                }
                 s.active_action = Some(idx);
                 s.loading = true;
                 s.copied = false;
@@ -2356,6 +2388,73 @@ impl VoiceController {
                                         };
                                         if let Some(expanded) = snippet_hit {
                                             Ok((raw_clean, expanded, format!("{base_engine} · 快捷短语"), note))
+                                        } else if let Some(cmd) = llm::detect_voice_command(&raw_clean) {
+                                            match cmd {
+                                                llm::VoiceCommandIntent::Translate { target_code, body } => {
+                                                    if llm_ready {
+                                                        match llm::translate_speech(&llm_cfg, &body, target_code, &vocab_terms) {
+                                                            Ok(t) if !t.trim().is_empty() => Ok((
+                                                                raw_clean,
+                                                                t.trim().to_string(),
+                                                                format!("{base_engine} · 口令翻译"),
+                                                                note,
+                                                            )),
+                                                            _ => Ok((raw_clean.clone(), raw_clean, base_engine, note)),
+                                                        }
+                                                    } else if let Some(off) = this.translate_offline_sync(&body, target_code) {
+                                                        Ok((raw_clean, off, format!("{base_engine} · 离线口令翻译"), note))
+                                                    } else {
+                                                        Ok((raw_clean.clone(), raw_clean, base_engine, note))
+                                                    }
+                                                }
+                                                llm::VoiceCommandIntent::Email { ref body }
+                                                | llm::VoiceCommandIntent::Reply { ref body } => {
+                                                    let key = if matches!(cmd, llm::VoiceCommandIntent::Email { .. }) {
+                                                        "email"
+                                                    } else {
+                                                        "reply"
+                                                    };
+                                                    if llm_ready {
+                                                        match llm::run_text_ai_action(&llm_cfg, body, key, None, &vocab_terms) {
+                                                            Ok(out) if !out.trim().is_empty() => Ok((
+                                                                raw_clean,
+                                                                out.trim().to_string(),
+                                                                format!("{base_engine} · 语音口令"),
+                                                                note,
+                                                            )),
+                                                            _ => Ok((raw_clean.clone(), raw_clean, base_engine, note)),
+                                                        }
+                                                    } else {
+                                                        Ok((raw_clean.clone(), raw_clean, base_engine, note))
+                                                    }
+                                                }
+                                                llm::VoiceCommandIntent::Todos { body } => {
+                                                    if llm_ready {
+                                                        match llm::run_text_ai_action(&llm_cfg, &body, "todos", None, &vocab_terms) {
+                                                            Ok(out) if !out.trim().is_empty() => Ok((
+                                                                raw_clean,
+                                                                out.trim().to_string(),
+                                                                format!("{base_engine} · 待办口令"),
+                                                                note,
+                                                            )),
+                                                            _ => Ok((raw_clean.clone(), raw_clean, base_engine, note)),
+                                                        }
+                                                    } else {
+                                                        let items: Vec<String> = body
+                                                            .split(|c| matches!(c, '、' | '，' | ',' | '；' | ';' | '\n'))
+                                                            .map(str::trim)
+                                                            .filter(|s| !s.is_empty())
+                                                            .map(|s| format!("- [ ] {s}"))
+                                                            .collect();
+                                                        let out = if items.is_empty() {
+                                                            raw_clean.clone()
+                                                        } else {
+                                                            items.join("\n")
+                                                        };
+                                                        Ok((raw_clean, out, format!("{base_engine} · 本地待办"), note))
+                                                    }
+                                                }
+                                            }
                                         } else if prefs.voice_ai_polish && llm_ready {
                                             let matched_pack =
                                                 this.styles.match_for_app(app_exe.as_deref());
@@ -3670,6 +3769,304 @@ impl VoiceController {
         ));
         std::fs::write(&file_path, &content).map_err(|e| format!("导出文件失败：{e}"))?;
         Ok((file_path.to_string_lossy().to_string(), content))
+    }
+
+    /* ==================== 离线翻译桥接 & 实时双语字幕条 ==================== */
+
+    fn translate_offline_sync(&self, text: &str, target_code: &str) -> Option<String> {
+        use crate::translate::TranslateBackend;
+        if !self.offline_nmt.is_available() {
+            return None;
+        }
+        self.offline_nmt
+            .translate(text, target_code)
+            .ok()
+            .map(|(t, _)| t)
+            .filter(|t| !t.trim().is_empty())
+    }
+
+    pub fn subtitle_is_active(&self) -> bool {
+        self.active_subtitle
+            .lock()
+            .ok()
+            .is_some_and(|g| g.is_some())
+    }
+
+    pub fn subtitle_stop(&self) {
+        let taken = self.active_subtitle.lock().ok().and_then(|mut g| g.take());
+        if let Some(mut handle) = taken {
+            if let Some(mut cap) = handle.capture.take() {
+                cap.stop_and_join();
+            }
+            drop(handle.chunk_tx.take());
+            if let Some(w) = handle.worker.take() {
+                let _ = w.join();
+            }
+            overlay::hide();
+        }
+    }
+
+    pub fn subtitle_toggle(self: &Arc<Self>, core: &Arc<ServiceCore>) {
+        if self.subtitle_is_active() {
+            self.subtitle_stop();
+            let prefs = core.snapshot_prefs();
+            let (accent, light, material) = resolve_theme_flags(&prefs);
+            overlay::show(OverlayShowReq {
+                kind: OverlayKind::Notice {
+                    text: "实时双语字幕已关闭".into(),
+                    sub: None,
+                    tone: NoticeTone::Info,
+                    auto_hide_ms: 1400,
+                },
+                anchor: OverlayAnchor {
+                    caret_x: 0,
+                    caret_y: 0,
+                    caret_h: 0,
+                    has_caret: false,
+                },
+                accent,
+                light,
+                material,
+            });
+            return;
+        }
+        let _ = self.subtitle_start(core, false, "auto");
+    }
+
+    pub fn subtitle_start(
+        self: &Arc<Self>,
+        core: &Arc<ServiceCore>,
+        source_is_mic: bool,
+        target_lang: &str,
+    ) -> Result<(), String> {
+        let prefs = core.snapshot_prefs();
+        let (accent, light, material) = resolve_theme_flags(&prefs);
+        let active_local = self.resolve_active_local_dir(&prefs.voice_local_model);
+        let local_ready = active_local.is_some();
+        let local_multilingual = active_local.as_ref().is_some_and(|(t, _)| t == "large");
+        let cloud_ready = self.has_usable_cloud(&prefs);
+        let route_check = select_voice_route(
+            &prefs.voice_engine,
+            0,
+            &prefs.voice_language,
+            local_ready,
+            local_multilingual,
+            cloud_ready,
+            prefs.voice_cloud_fallback_local,
+        );
+        if route_check == VoiceRoute::Unavailable {
+            overlay::show(OverlayShowReq {
+                kind: OverlayKind::Notice {
+                    text: "实时字幕需要语音识别引擎".into(),
+                    sub: Some("请先在「设置 → 语音输入」下载离线模型或配置云端语音".into()),
+                    tone: NoticeTone::Warn,
+                    auto_hide_ms: 3000,
+                },
+                anchor: OverlayAnchor {
+                    caret_x: 0,
+                    caret_y: 0,
+                    caret_h: 0,
+                    has_caret: false,
+                },
+                accent,
+                light,
+                material,
+            });
+            return Err("未安装语音识别引擎".into());
+        }
+
+        // 先平滑停掉旧字幕会话（切换音源时复用）
+        let old = self.active_subtitle.lock().ok().and_then(|mut g| g.take());
+        if let Some(mut h) = old {
+            if let Some(mut c) = h.capture.take() {
+                c.stop_and_join();
+            }
+            drop(h.chunk_tx.take());
+            if let Some(w) = h.worker.take() {
+                let _ = w.join();
+            }
+        }
+
+        let paused = Arc::new(AtomicBool::new(false));
+        let splitter = Arc::new(Mutex::new(recorder::SegmentSplitter::new_subtitle("")));
+        let started_ms = recorder::now_epoch_ms();
+        let (tx, rx) = std::sync::mpsc::channel::<recorder::PendingSpeechChunk>();
+
+        let src_kind = if source_is_mic {
+            capture::AudioStreamSource::Mic
+        } else {
+            capture::AudioStreamSource::SystemLoopback
+        };
+        let mic_id = if source_is_mic
+            && !prefs.voice_mic_id.trim().is_empty()
+            && prefs.voice_mic_id != "default"
+        {
+            Some(prefs.voice_mic_id.clone())
+        } else {
+            None
+        };
+
+        let sp_c = Arc::clone(&splitter);
+        let tx_c = tx.clone();
+        let cap = capture::StreamCaptureHandle::start(
+            src_kind,
+            mic_id,
+            paused,
+            None,
+            move |pcm_16k, rms| {
+                let rel = recorder::now_epoch_ms().saturating_sub(started_ms);
+                let cut = sp_c
+                    .lock()
+                    .ok()
+                    .and_then(|mut s| s.push(pcm_16k, rms, rel));
+                if let Some(chunk) = cut {
+                    let _ = tx_c.send(chunk);
+                }
+            },
+        );
+
+        let vc_w = Arc::clone(self);
+        let core_w = Arc::clone(core);
+        let worker = thread::Builder::new()
+            .name("tj-subtitle-asr".into())
+            .spawn(move || {
+                for chunk in rx {
+                    let prefs_now = core_w.snapshot_prefs();
+                    let Ok((_, text, _)) = vc_w.recorder_transcribe_pcm(&prefs_now, &chunk.pcm_16k, None) else {
+                        continue;
+                    };
+                    let orig = text.trim().to_string();
+                    if orig.is_empty() {
+                        continue;
+                    }
+                    let lang_now = vc_w
+                        .active_subtitle
+                        .lock()
+                        .ok()
+                        .and_then(|g| g.as_ref().map(|h| h.target_lang.clone()))
+                        .unwrap_or_else(|| "auto".into());
+                    let translated = if vc_w.has_usable_llm(&prefs_now) {
+                        let cfg = vc_w.build_llm_config(&prefs_now);
+                        llm::inline_translate(&cfg, &orig, &lang_now)
+                            .map(|(t, _)| t)
+                            .ok()
+                            .or_else(|| vc_w.translate_offline_sync(&orig, &lang_now))
+                            .unwrap_or_default()
+                    } else {
+                        vc_w.translate_offline_sync(&orig, &lang_now)
+                            .unwrap_or_default()
+                    };
+                    if let Ok(mut g) = vc_w.active_subtitle.lock() {
+                        if let Some(h) = g.as_mut() {
+                            h.original = orig;
+                            h.translated = translated;
+                        } else {
+                            break;
+                        }
+                    }
+                    // 若用户正在按住右 Alt 短口述，不打断短口述浮岛
+                    if !hook::is_recording_flag() {
+                        vc_w.subtitle_render(&core_w);
+                    }
+                }
+            })
+            .ok();
+
+        if let Ok(mut g) = self.active_subtitle.lock() {
+            *g = Some(ActiveSubtitleHandle {
+                source_is_mic,
+                target_lang: target_lang.to_string(),
+                original: String::new(),
+                translated: String::new(),
+                capture: Some(cap),
+                chunk_tx: Some(tx),
+                worker,
+            });
+        }
+        self.prepare_recording_async(&prefs);
+        self.subtitle_render(core);
+        Ok(())
+    }
+
+    fn subtitle_render(self: &Arc<Self>, core: &Arc<ServiceCore>) {
+        let snap = self.active_subtitle.lock().ok().and_then(|g| {
+            g.as_ref().map(|h| {
+                (
+                    h.source_is_mic,
+                    h.target_lang.clone(),
+                    h.original.clone(),
+                    h.translated.clone(),
+                )
+            })
+        });
+        let Some((source_is_mic, target_lang, original, translated)) = snap else {
+            return;
+        };
+        let prefs = core.snapshot_prefs();
+        let (accent, light, material) = resolve_theme_flags(&prefs);
+        let source_label = if source_is_mic {
+            "麦克风".to_string()
+        } else {
+            "系统声音".to_string()
+        };
+        let lang_label = format!("译:{}", llm::short_lang_label(&target_lang));
+
+        let vc_src = Arc::clone(self);
+        let core_src = Arc::clone(core);
+        let on_cycle_source: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            let next_mic = !source_is_mic;
+            let lang = target_lang.clone();
+            let v = Arc::clone(&vc_src);
+            let c = Arc::clone(&core_src);
+            let _ = thread::Builder::new().name("tj-sub-src".into()).spawn(move || {
+                let _ = v.subtitle_start(&c, next_mic, &lang);
+            });
+        });
+
+        let vc_lang = Arc::clone(self);
+        let core_lang = Arc::clone(core);
+        let on_cycle_lang: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            const SUB_LANGS: &[&str] = &["auto", "zh", "en", "ja", "ko"];
+            if let Ok(mut g) = vc_lang.active_subtitle.lock() {
+                if let Some(h) = g.as_mut() {
+                    let idx = SUB_LANGS
+                        .iter()
+                        .position(|&c| c == h.target_lang)
+                        .unwrap_or(0);
+                    h.target_lang = SUB_LANGS[(idx + 1) % SUB_LANGS.len()].to_string();
+                }
+            }
+            vc_lang.subtitle_render(&core_lang);
+        });
+
+        let vc_close = Arc::clone(self);
+        let on_close: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            let v = Arc::clone(&vc_close);
+            let _ = thread::Builder::new().name("tj-sub-close".into()).spawn(move || {
+                v.subtitle_stop();
+            });
+        });
+
+        overlay::show(OverlayShowReq {
+            kind: OverlayKind::SubtitleBar {
+                source_label,
+                lang_label,
+                original,
+                translated,
+                on_cycle_source,
+                on_cycle_lang,
+                on_close,
+            },
+            anchor: OverlayAnchor {
+                caret_x: 0,
+                caret_y: 0,
+                caret_h: 0,
+                has_caret: false,
+            },
+            accent,
+            light,
+            material,
+        });
     }
 }
 

@@ -1189,6 +1189,14 @@
                 <span class="kbd-group" aria-hidden="true"><kbd>Alt</kbd><span class="kbd-plus">+</span><kbd>Q</kbd></span>
               </div>
             </div>
+
+            <div class="setting-row">
+              <div class="row-title">实时双语字幕条</div>
+              <div class="row-right" style="gap:10px">
+                <span class="kbd-group" aria-hidden="true"><kbd>Alt</kbd><span class="kbd-plus">+</span><kbd>B</kbd></span>
+                <button type="button" class="btn" id="btnToggleSubtitle">开启 / 关闭</button>
+              </div>
+            </div>
           </div>
         </div>
       </div>

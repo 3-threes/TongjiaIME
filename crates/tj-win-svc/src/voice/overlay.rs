@@ -271,6 +271,15 @@ pub enum OverlayKind {
         on_replace: Arc<dyn Fn() + Send + Sync>,
         on_copy: Arc<dyn Fn() + Send + Sync>,
     },
+    SubtitleBar {
+        source_label: String,
+        lang_label: String,
+        original: String,
+        translated: String,
+        on_cycle_source: Arc<dyn Fn() + Send + Sync>,
+        on_cycle_lang: Arc<dyn Fn() + Send + Sync>,
+        on_close: Arc<dyn Fn() + Send + Sync>,
+    },
     Notice {
         text: String,
         sub: Option<String>,
@@ -318,6 +327,7 @@ enum BtnId {
     Replace,
     Action(usize),
     CycleLang,
+    CycleSource,
     Pin,
     Fix,
     Settings,
@@ -1034,7 +1044,7 @@ unsafe fn measure_window_px(
             loading,
             ..
         } => {
-            let card_w = dp(448, dpi);
+            let card_w = dp(512, dpi);
             let body = if *loading { "AI 处理中…" } else { text.as_str() };
             let text_max_w = (card_w - dp(36, dpi)) as f32;
             let body_h = measure_wrapped_height_px(
@@ -1043,7 +1053,7 @@ unsafe fn measure_window_px(
                 DWRITE_FONT_WEIGHT_NORMAL,
                 text_max_w,
             )
-            .clamp(dp(24, dpi), dp(220, dpi));
+            .clamp(dp(24, dpi), dp(240, dpi));
             let foot_h = if *has_result && !*loading {
                 dp(36, dpi)
             } else {
@@ -1051,6 +1061,38 @@ unsafe fn measure_window_px(
             };
             let card_h = dp(44, dpi) + body_h + foot_h + dp(22, dpi);
             (card_w + dp(28, dpi), card_h + dp(26, dpi))
+        }
+        OverlayKind::SubtitleBar {
+            original,
+            translated,
+            ..
+        } => {
+            let card_w = dp(660, dpi);
+            let text_max_w = (card_w - dp(40, dpi)) as f32;
+            let orig_h = if original.trim().is_empty() {
+                dp(18, dpi)
+            } else {
+                measure_wrapped_height_px(
+                    original,
+                    dpf(12.5, dpi),
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    text_max_w,
+                )
+                .clamp(dp(18, dpi), dp(42, dpi))
+            };
+            let trans_h = if translated.trim().is_empty() {
+                dp(24, dpi)
+            } else {
+                measure_wrapped_height_px(
+                    translated,
+                    dpf(16.0, dpi),
+                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                    text_max_w,
+                )
+                .clamp(dp(24, dpi), dp(54, dpi))
+            };
+            let card_h = dp(34, dpi) + orig_h + dp(6, dpi) + trans_h + dp(18, dpi);
+            (card_w + dp(24, dpi), card_h + dp(22, dpi))
         }
         OverlayKind::Notice { text, sub, .. } => {
             let (tw, th) = notice_target_pill_dp(text, sub.as_deref(), dpi);
@@ -1329,7 +1371,9 @@ unsafe fn apply_pending_show(hwnd: HWND) {
             || (matches!(req.kind, OverlayKind::TranslateCard { .. })
                 && matches!(rt.kind, OverlayKind::TranslateCard { .. }))
             || (matches!(req.kind, OverlayKind::AiActionCard { .. })
-                && matches!(rt.kind, OverlayKind::AiActionCard { .. }));
+                && matches!(rt.kind, OverlayKind::AiActionCard { .. }))
+            || (matches!(req.kind, OverlayKind::SubtitleBar { .. })
+                && matches!(rt.kind, OverlayKind::SubtitleBar { .. }));
 
         if !keep_preview {
             rt.preview_text.clear();
@@ -1494,6 +1538,7 @@ unsafe fn apply_pending_show(hwnd: HWND) {
                 let hide = if *loading { None } else { Some(40_000u32) };
                 (None, hide)
             }
+            OverlayKind::SubtitleBar { .. } => (None, None),
             OverlayKind::Notice { auto_hide_ms, .. } => {
                 let animating = (rt.pill_w_dp - rt.target_pill_w_dp).abs() > 0.4
                     || (rt.pill_h_dp - rt.target_pill_h_dp).abs() > 0.4
@@ -2200,6 +2245,24 @@ unsafe extern "system" fn overlay_wnd_proc(
                             hide: true,
                             cb: None,
                         },
+                        (OverlayKind::SubtitleBar { on_cycle_source, .. }, Some(BtnId::CycleSource)) => {
+                            UpAction::Run {
+                                hide: false,
+                                cb: Some(Arc::clone(on_cycle_source)),
+                            }
+                        }
+                        (OverlayKind::SubtitleBar { on_cycle_lang, .. }, Some(BtnId::CycleLang)) => {
+                            UpAction::Run {
+                                hide: false,
+                                cb: Some(Arc::clone(on_cycle_lang)),
+                            }
+                        }
+                        (OverlayKind::SubtitleBar { on_close, .. }, Some(BtnId::Close)) => {
+                            UpAction::Run {
+                                hide: true,
+                                cb: Some(Arc::clone(on_close)),
+                            }
+                        }
                         (OverlayKind::Conflict { on_fix, .. }, Some(BtnId::Fix)) => UpAction::Run {
                             hide: true,
                             cb: Some(Arc::clone(on_fix)),
@@ -2549,6 +2612,27 @@ unsafe fn render_layered(hwnd: HWND) {
                 has_result,
                 loading,
                 copied,
+                hover_btn,
+            );
+        }
+        OverlayKind::SubtitleBar {
+            source_label,
+            lang_label,
+            original,
+            translated,
+            ..
+        } => {
+            new_btns = paint_subtitle_bar(
+                mem_dc,
+                bits as *mut u8,
+                w,
+                h,
+                dpi,
+                accent,
+                &source_label,
+                &lang_label,
+                &original,
+                &translated,
                 hover_btn,
             );
         }
@@ -3121,6 +3205,215 @@ unsafe fn paint_ai_action_card(
     );
 
     btns
+}
+
+/// 电影级暗色半透明悬浮实时双语字幕条（Alt+B 启停：支持任意拖拽、切换系统声音/麦克风与目标语种）
+#[allow(clippy::too_many_arguments)]
+unsafe fn paint_subtitle_bar(
+    mem_dc: HDC,
+    bits: *mut u8,
+    w: i32,
+    h: i32,
+    dpi: u32,
+    accent: u8,
+    source_label: &str,
+    lang_label: &str,
+    original: &str,
+    translated: &str,
+    hover_btn: Option<BtnId>,
+) -> Vec<(BtnId, RECT)> {
+    let theme = Theme::for_accent(accent, false);
+    let brand_rgb = argb_rgb(theme.brand);
+
+    let cw = (w - dp(24, dpi)).max(dp(360, dpi)) as f32;
+    let ch = (h - dp(22, dpi)).max(dp(74, dpi)) as f32;
+    let cx = (w as f32 - cw) * 0.5;
+    let cy = (h as f32 - ch) * 0.5 - dp(1, dpi) as f32;
+    let r = dp(14, dpi) as f32;
+
+    let Some((bmp, g)) = begin_pargb_graphics(bits, w, h) else {
+        return Vec::new();
+    };
+
+    for &(expand, dy, alpha) in &[(4.0f32, 4.5f32, 16u8), (1.8, 2.2, 22)] {
+        fill_round_rect(
+            g,
+            cx - expand,
+            cy + dy - expand * 0.3,
+            cw + expand * 2.0,
+            ch + expand * 1.15,
+            r + expand * 0.35,
+            argb(alpha, 0, 0, 0),
+        );
+    }
+    fill_round_rect(g, cx, cy, cw, ch, r, argb(228, 18, 20, 28));
+    stroke_round_rect(
+        g,
+        cx + 0.5,
+        cy + 0.5,
+        cw - 1.0,
+        ch - 1.0,
+        r - 0.5,
+        argb(72, 255, 255, 255),
+        1.0,
+    );
+
+    // 顶行极简状态点 + 右侧 3 枚轻胶囊（音源 / 目标语 / 关闭）
+    let head_y = cy + dp(7, dpi) as f32;
+    let btn_h = dp(20, dpi) as f32;
+    fill_round_rect(
+        g,
+        cx + dp(14, dpi) as f32,
+        head_y + dp(6, dpi) as f32,
+        dp(7, dpi) as f32,
+        dp(7, dpi) as f32,
+        dp(4, dpi) as f32,
+        argb(245, brand_rgb.0, brand_rgb.1, brand_rgb.2),
+    );
+
+    let close_w = dp(22, dpi) as f32;
+    let close_x = cx + cw - dp(12, dpi) as f32 - close_w;
+    if hover_btn == Some(BtnId::Close) {
+        fill_round_rect(g, close_x, head_y, close_w, btn_h, dp(6, dpi) as f32, argb(42, 255, 255, 255));
+    }
+    draw_close_icon(
+        g,
+        close_x + close_w * 0.5,
+        head_y + btn_h * 0.5,
+        dpf(3.8, dpi),
+        argb(200, 220, 224, 236),
+        dp(1, dpi).max(1) as f32 * 1.3,
+    );
+    let close_rc = RECT {
+        left: close_x.round() as i32,
+        top: head_y.round() as i32,
+        right: (close_x + close_w).round() as i32,
+        bottom: (head_y + btn_h).round() as i32,
+    };
+
+    let lang_w = dp(58, dpi) as f32;
+    let lang_x = close_x - dp(6, dpi) as f32 - lang_w;
+    let lang_bg = if hover_btn == Some(BtnId::CycleLang) {
+        argb(56, 255, 255, 255)
+    } else {
+        argb(26, 255, 255, 255)
+    };
+    fill_round_rect(g, lang_x, head_y, lang_w, btn_h, dp(6, dpi) as f32, lang_bg);
+    let lang_rc = RECT {
+        left: lang_x.round() as i32,
+        top: head_y.round() as i32,
+        right: (lang_x + lang_w).round() as i32,
+        bottom: (head_y + btn_h).round() as i32,
+    };
+
+    let src_w = dp(66, dpi) as f32;
+    let src_x = lang_x - dp(6, dpi) as f32 - src_w;
+    let src_bg = if hover_btn == Some(BtnId::CycleSource) {
+        argb(56, 255, 255, 255)
+    } else {
+        argb(26, 255, 255, 255)
+    };
+    fill_round_rect(g, src_x, head_y, src_w, btn_h, dp(6, dpi) as f32, src_bg);
+    let src_rc = RECT {
+        left: src_x.round() as i32,
+        top: head_y.round() as i32,
+        right: (src_x + src_w).round() as i32,
+        bottom: (head_y + btn_h).round() as i32,
+    };
+
+    end_pargb_graphics(bmp, g);
+    GdiFlush();
+
+    let title_rc = RECT {
+        left: (cx + dp(26, dpi) as f32).round() as i32,
+        top: head_y.round() as i32,
+        right: (src_x - dp(8, dpi) as f32).round() as i32,
+        bottom: (head_y + btn_h).round() as i32,
+    };
+    let head_items = [
+        DWriteItem {
+            text: "实时双语字幕",
+            rc: title_rc,
+            size_px: dpf(11.0, dpi),
+            weight: DWRITE_FONT_WEIGHT_MEDIUM,
+            color: argb(175, 210, 214, 228),
+            center: false,
+        },
+        DWriteItem {
+            text: source_label,
+            rc: src_rc,
+            size_px: dpf(11.0, dpi),
+            weight: DWRITE_FONT_WEIGHT_MEDIUM,
+            color: argb(230, 238, 240, 248),
+            center: true,
+        },
+        DWriteItem {
+            text: lang_label,
+            rc: lang_rc,
+            size_px: dpf(11.0, dpi),
+            weight: DWRITE_FONT_WEIGHT_MEDIUM,
+            color: argb(230, 238, 240, 248),
+            center: true,
+        },
+    ];
+    draw_dwrite_batch(mem_dc, w, h, &head_items);
+
+    let orig_text = if original.trim().is_empty() {
+        "正在聆听音频…"
+    } else {
+        original.trim()
+    };
+    let text_left = (cx + dp(18, dpi) as f32).round() as i32;
+    let text_right = (cx + cw - dp(18, dpi) as f32).round() as i32;
+    let orig_top = (head_y + btn_h + dp(4, dpi) as f32).round() as i32;
+    let orig_h = measure_wrapped_height_px(
+        orig_text,
+        dpf(12.5, dpi),
+        DWRITE_FONT_WEIGHT_NORMAL,
+        (text_right - text_left).max(80) as f32,
+    )
+    .clamp(dp(18, dpi), dp(42, dpi));
+    let orig_rc = RECT {
+        left: text_left,
+        top: orig_top,
+        right: text_right,
+        bottom: orig_top + orig_h + dp(2, dpi),
+    };
+    draw_dwrite_wrapped(
+        mem_dc,
+        w,
+        h,
+        orig_text,
+        orig_rc,
+        dpf(12.5, dpi),
+        DWRITE_FONT_WEIGHT_NORMAL,
+        argb(190, 206, 212, 226),
+    );
+
+    if !translated.trim().is_empty() {
+        let trans_rc = RECT {
+            left: text_left,
+            top: orig_rc.bottom + dp(3, dpi),
+            right: text_right,
+            bottom: (cy + ch - dp(10, dpi) as f32).round() as i32,
+        };
+        draw_dwrite_wrapped(
+            mem_dc,
+            w,
+            h,
+            translated.trim(),
+            trans_rc,
+            dpf(16.0, dpi),
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            argb(252, 255, 255, 255),
+        );
+    }
+
+    vec![
+        (BtnId::CycleSource, src_rc),
+        (BtnId::CycleLang, lang_rc),
+        (BtnId::Close, close_rc),
+    ]
 }
 
 unsafe fn draw_close_icon(g: *mut GpGraphics, cx: f32, cy: f32, half: f32, color: u32, width: f32) {

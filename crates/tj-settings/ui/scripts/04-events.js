@@ -741,6 +741,17 @@
     if (typeof bindRecorderEvents === 'function') {
       bindRecorderEvents(root);
     }
+    const btnToggleSubtitle = $('#btnToggleSubtitle');
+    if (btnToggleSubtitle) {
+      btnToggleSubtitle.onclick = async () => {
+        const res = await rpc('subtitle_toggle', {});
+        if (res && res.ok && res.data) {
+          showToast(res.data.active ? '实时双语字幕条已开启' : '实时双语字幕条已关闭');
+        } else {
+          showToast((res && res.error) || '切换实时字幕失败');
+        }
+      };
+    }
     const btnAiProviderDrop = $('#btnAiProviderDrop');
     if (btnAiProviderDrop) {
       btnAiProviderDrop.onclick = (e) => {
