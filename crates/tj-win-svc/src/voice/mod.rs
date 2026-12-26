@@ -265,6 +265,7 @@ pub struct VoiceController {
     lookup_state: Mutex<Option<LookupCardState>>,
     mic_test: Mutex<Option<capture::MicTestMonitor>>,
     ai_cooldown_until: Mutex<Option<Instant>>,
+    ai_unconfigured_hint_until: Mutex<Option<Instant>>,
     // 检测人声不必等待大模型加载。预览和最终识别共享同一个识别器。
     vad: IdleCache<SileroVad>,
     recognizer: IdleCache<LocalAsr>,
@@ -292,6 +293,7 @@ impl VoiceController {
             lookup_state: Mutex::new(None),
             mic_test: Mutex::new(None),
             ai_cooldown_until: Mutex::new(None),
+            ai_unconfigured_hint_until: Mutex::new(None),
             vad: IdleCache::new(VOICE_MODEL_IDLE),
             recognizer: IdleCache::new(VOICE_MODEL_IDLE),
         }
@@ -509,10 +511,19 @@ impl VoiceController {
         }
     }
 
-    fn has_usable_llm(&self, prefs: &UserPrefs) -> bool {
-        if self.ai_in_cooldown() {
-            return false;
+    fn should_emit_unconfigured_ai_hint(&self) -> bool {
+        let now = Instant::now();
+        if let Ok(mut g) = self.ai_unconfigured_hint_until.lock() {
+            if g.map(|until| now < until).unwrap_or(false) {
+                return false;
+            }
+            *g = Some(now + Duration::from_secs(120));
+            return true;
         }
+        false
+    }
+
+    fn is_llm_configured(&self, prefs: &UserPrefs) -> bool {
         if prefs.voice_ai_base_url.trim().is_empty() || prefs.voice_ai_model.trim().is_empty() {
             return false;
         }
@@ -521,6 +532,10 @@ impl VoiceController {
             || low.starts_with("http://localhost")
             || low.starts_with("http://[::1]");
         is_local || cloud::has_saved_api_key(&self.llm_key_path)
+    }
+
+    fn has_usable_llm(&self, prefs: &UserPrefs) -> bool {
+        !self.ai_in_cooldown() && self.is_llm_configured(prefs)
     }
 
     fn build_llm_config(&self, prefs: &UserPrefs) -> LlmConfig {
@@ -960,8 +975,8 @@ impl VoiceController {
         prefs: &UserPrefs,
         generation: usize,
     ) {
-        // 仅当用户主动开启 AI 整理与选区改写且配置了可用接口时才探测选区，平时零开销不发 Ctrl+C
-        if prefs.voice_ai_polish && prefs.voice_selection_rewrite && self.has_usable_llm(prefs) {
+        // 只要用户开启「选区语音改写」就独立探测选区（不再强绑「口述润色」开关）；未开启时零开销不发 Ctrl+C。
+        if prefs.voice_selection_rewrite {
             let this = Arc::clone(self);
             let core_c = Arc::clone(core);
             let _ = thread::Builder::new()
@@ -969,6 +984,65 @@ impl VoiceController {
                 .spawn(move || {
                     if let Some(selected) = capture_selected_text_safely() {
                         let prefs_now = core_c.snapshot_prefs();
+                        let llm_configured = this.is_llm_configured(&prefs_now);
+                        let llm_ready = !this.ai_in_cooldown() && llm_configured;
+                        if !llm_ready {
+                            // 未配置文字 AI（例如纯本地离线语音）时拦截改写并明确提示，避免口述指令覆写选中原文。
+                            let cancelled_anchor = {
+                                let mut guard = this.stage.lock().unwrap();
+                                match std::mem::replace(&mut *guard, VoiceStage::Idle) {
+                                    VoiceStage::Recording {
+                                        session,
+                                        duck_guard,
+                                        preview_stop,
+                                        anchor,
+                                        mode,
+                                        ..
+                                    } if this.generation.load(Ordering::Acquire) == generation
+                                        && matches!(mode, VoiceSessionMode::Dictate) =>
+                                    {
+                                        preview_stop.store(true, Ordering::SeqCst);
+                                        this.generation.fetch_add(1, Ordering::AcqRel);
+                                        session.request_stop();
+                                        drop(session);
+                                        hook::set_recording_flag(false);
+                                        drop(duck_guard);
+                                        Some(anchor)
+                                    }
+                                    other => {
+                                        *guard = other;
+                                        None
+                                    }
+                                }
+                            };
+                            if let Some(anchor) = cancelled_anchor {
+                                let (accent, light, material) = resolve_theme_flags(&prefs_now);
+                                let (text, sub) = if !llm_configured {
+                                    (
+                                        "选区改写需先配置文字 AI".into(),
+                                        Some("本地语音仅支持转写，请在「设置 → AI → 文字 AI」配置 API 或本地 Ollama".into()),
+                                    )
+                                } else {
+                                    (
+                                        "文字 AI 暂不可用，已取消选区改写".into(),
+                                        Some("已保留选中原文，请稍后重试或在「设置 → AI → 文字 AI」测试连接".into()),
+                                    )
+                                };
+                                overlay::show(OverlayShowReq {
+                                    kind: OverlayKind::Notice {
+                                        text,
+                                        sub,
+                                        tone: NoticeTone::Warn,
+                                        auto_hide_ms: 3400,
+                                    },
+                                    anchor,
+                                    accent,
+                                    light,
+                                    material,
+                                });
+                            }
+                            return;
+                        }
                         let updated = {
                             let mut guard = this.stage.lock().unwrap();
                             match &mut *guard {
@@ -1038,10 +1112,10 @@ impl VoiceController {
             let (_, anchor, _) = inspect_foreground_tsf(core, fg_hwnd);
             overlay::show(OverlayShowReq {
                 kind: OverlayKind::Notice {
-                    text: "语音翻译需先配置 AI 模型".into(),
-                    sub: Some("请在「设置 → 语音输入 → AI 智能整理与翻译」填写接口与密钥".into()),
+                    text: "语音翻译需先配置文字 AI".into(),
+                    sub: Some("本地语音仅支持转写，请在「设置 → AI → 文字 AI」配置 API 或本地 Ollama".into()),
                     tone: NoticeTone::Warn,
-                    auto_hide_ms: 2800,
+                    auto_hide_ms: 3000,
                 },
                 anchor,
                 accent,
@@ -1105,10 +1179,10 @@ impl VoiceController {
         if !self.has_usable_llm(&prefs) {
             overlay::show(OverlayShowReq {
                 kind: OverlayKind::Notice {
-                    text: "划词翻译需先配置 AI 模型".into(),
-                    sub: Some("请在「设置 → 语音输入 → AI 智能整理与翻译」填写接口与密钥".into()),
+                    text: "划词翻译需先配置文字 AI".into(),
+                    sub: Some("请在「设置 → AI → 文字 AI」配置 API 或本地 Ollama".into()),
                     tone: NoticeTone::Warn,
-                    auto_hide_ms: 2800,
+                    auto_hide_ms: 3000,
                 },
                 anchor,
                 accent,
@@ -1658,6 +1732,13 @@ impl VoiceController {
                                                 }
                                             }
                                         } else {
+                                            if prefs.voice_ai_polish
+                                                && !this.is_llm_configured(&prefs)
+                                                && note.is_none()
+                                                && this.should_emit_unconfigured_ai_hint()
+                                            {
+                                                note = Some("未配置文字 AI，当前仅完成语音转写（设置 → AI → 文字 AI）".into());
+                                            }
                                             Ok((raw_clean.clone(), raw_clean, base_engine, note))
                                         }
                                     }
@@ -2056,7 +2137,7 @@ fn capture_selected_text_safely() -> Option<String> {
     }
 
     let mut copied: Option<String> = None;
-    for _ in 0..7 {
+    for _ in 0..12 {
         thread::sleep(Duration::from_millis(16));
         let seq_now = unsafe { GetClipboardSequenceNumber() };
         if seq_now != seq_before {
