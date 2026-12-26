@@ -6616,35 +6616,6 @@
   [data-theme="dark"] .sheet-box.ai-compact-sheet .btn-pill-done:hover {
     filter: brightness(1.1);
   }
-  .ai-cloud-collapsed {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 12px 16px;
-    background: color-mix(in srgb, var(--text-primary) 2.8%, transparent);
-    border: 1px solid var(--border-divider);
-    border-radius: 12px;
-    box-shadow: none;
-  }
-  [data-theme="dark"] .ai-cloud-collapsed {
-    background: rgba(255, 255, 255, 0.035);
-  }
-  .ai-cloud-collapsed-left {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    min-width: 0;
-  }
-  .ai-cloud-collapsed-title {
-    font-size: 13.5px;
-    font-weight: 500;
-    color: var(--text-primary);
-  }
-  .ai-cloud-collapsed-sub {
-    font-size: 12px;
-    color: var(--text-secondary);
-  }
 
   /* 紧凑二级弹窗：自定义提示词 & 极简离线语音模型选择器 */
   .sheet-box.ai-compact-sheet {
@@ -8065,20 +8036,21 @@
   }
 
   async function savePrefs(patchFn, toastText) {
-    if (!state.data) return;
+    if (!state.data) return false;
     patchFn(state.data.prefs);
     applyThemeTokens();
     render();
     const res = await rpc('update_prefs', state.data.prefs);
     if (!res.ok) {
       showToast(res.error || '配置保存失败');
-      return;
+      return false;
     }
     state.data.prefs = res.data;
     if (toastText) showToast(toastText);
     if (state.sandboxOpen && state.sandboxRaw) {
       await runSandboxQuery();
     }
+    return true;
   }
 
   /* ==================== 渲染导航与顶栏 ==================== */
@@ -9023,7 +8995,7 @@
     const llmStatusText = state.voiceLlmTesting
       ? '正在测试连接…'
       : (llmTest
-          ? (llmTest.ok ? `连接正常${llmTest.latency_ms ? ` · ${llmTest.latency_ms} ms` : ''}` : llmTest.msg)
+          ? (llmTest.ok ? `连接正常${llmTest.latency_ms ? ` · ${llmTest.latency_ms} ms` : ''}${textDirty ? '（未保存）' : ''}` : llmTest.msg)
           : (textDirty ? '有未保存更改' : (aiIsLocal ? '本地免密钥' : (aiReady ? '已就绪' : '未配置'))));
 
     const cloudTest = state.voiceTestState;
@@ -9033,7 +9005,7 @@
     const cloudStatusText = state.voiceTesting
       ? '正在测试连接…'
       : (cloudTest
-          ? (cloudTest.ok ? `连接正常${cloudTest.latency_ms ? ` · ${cloudTest.latency_ms} ms` : ''}` : cloudTest.msg)
+          ? (cloudTest.ok ? `连接正常${cloudTest.latency_ms ? ` · ${cloudTest.latency_ms} ms` : ''}${voiceDirty ? '（未保存）' : ''}` : cloudTest.msg)
           : (voiceDirty ? '有未保存更改' : (cloudIsLocal ? '本地免密钥' : (cloudReady ? '已就绪' : '未配置'))));
 
     const checkSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg>';
@@ -9251,7 +9223,6 @@
       </div>
     `;
 
-    const showCloudForm = usesCloud || state.aiCloudExpandedInLocal;
     const voicePane = `
       <div class="panel-subtab-pane" data-ai-pane="voice">
         <div class="section-group">
@@ -9270,31 +9241,6 @@
         </div>
 
         <div class="section-group">
-          <div class="card">
-            <div class="setting-row">
-              <div class="row-title">识别方式</div>
-              <div class="row-right">
-                <div class="segmented" data-seg-id="ai-voice-engine-seg" role="radiogroup" aria-label="语音识别方式">
-                  <button type="button" class="seg-btn ${isAuto ? 'active' : ''}" data-voice-engine="auto">智能</button>
-                  <button type="button" class="seg-btn ${voiceEngine === 'local' ? 'active' : ''}" data-voice-engine="local">本地</button>
-                  <button type="button" class="seg-btn ${isCloud ? 'active' : ''}" data-voice-engine="cloud">云端</button>
-                </div>
-              </div>
-            </div>
-
-            ${usesCloud ? `
-            <div class="setting-row">
-              <div class="row-title">异常时切回本地</div>
-              <div class="row-right">
-                <button class="switch ${p.voice_cloud_fallback_local !== false ? 'on' : ''}" data-toggle="voice_cloud_fallback_local" aria-label="异常时切回本地"></button>
-              </div>
-            </div>
-            ` : ''}
-          </div>
-        </div>
-
-        <div class="section-group">
-          ${showCloudForm ? `
           <div class="ai-config-card">
             <div class="ai-card-head">
               <div class="ai-card-head-left">
@@ -9380,7 +9326,7 @@
               </div>
 
               <div class="ai-config-footer">
-                ${!usesCloud ? '<button type="button" class="ai-prompt-pill" id="btnCollapseVoiceCloud">收起配置</button>' : '<span></span>'}
+                <span></span>
                 <div class="ai-form-actions">
                   <button type="button" class="btn" id="btnTestVoiceCloud" ${state.voiceTesting ? 'disabled' : ''}>${state.voiceTesting ? '测试中…' : '测试连接'}</button>
                   <button type="button" class="btn btn-primary" id="btnSaveVoiceKey">${voiceDirty ? '保存更改' : '保存配置'}</button>
@@ -9388,15 +9334,80 @@
               </div>
             </div>
           </div>
-          ` : `
-          <div class="ai-cloud-collapsed">
-            <div class="ai-cloud-collapsed-left">
-              <span class="ai-cloud-collapsed-title">云端语音接口</span>
-              <span class="ai-cloud-collapsed-sub">当前仅使用本地离线识别${cloudReady ? ` · 已配置 ${escapeHtml(cloudModel)}` : ''}</span>
+        </div>
+
+        <div class="section-group">
+          <div class="section-label"><span>功能设置</span></div>
+          <div class="card">
+            <div class="setting-row">
+              <div class="row-title">识别方式</div>
+              <div class="row-right">
+                <div class="segmented" data-seg-id="ai-voice-engine-seg" role="radiogroup" aria-label="语音识别方式">
+                  <button type="button" class="seg-btn ${isAuto ? 'active' : ''}" data-voice-engine="auto">智能</button>
+                  <button type="button" class="seg-btn ${voiceEngine === 'local' ? 'active' : ''}" data-voice-engine="local">本地</button>
+                  <button type="button" class="seg-btn ${isCloud ? 'active' : ''}" data-voice-engine="cloud">云端</button>
+                </div>
+              </div>
             </div>
-            <button type="button" class="btn" id="btnExpandVoiceCloud">预配置云端</button>
+
+            ${usesCloud ? `
+            <div class="setting-row">
+              <div class="row-title">异常时切回本地</div>
+              <div class="row-right">
+                <button class="switch ${p.voice_cloud_fallback_local !== false ? 'on' : ''}" data-toggle="voice_cloud_fallback_local" aria-label="异常时切回本地"></button>
+              </div>
+            </div>
+            ` : ''}
+
+            <div class="setting-row" data-demo="voice_ai_polish">
+              <div class="row-title">口述润色</div>
+              <div class="row-right" style="gap:10px">
+                <div class="dropdown-wrap" id="voiceStyleDropWrap">
+                  <button type="button" class="select-trigger" id="btnVoiceStyleDrop" aria-haspopup="listbox" aria-expanded="${state.voiceStyleOpen ? 'true' : 'false'}">
+                    <span>${voiceAiStyleName(aiStyle)}</span>
+                    ${chevDownSvg}
+                  </button>
+                  <div class="dropdown-menu ${state.voiceStyleOpen ? 'open' : ''}" id="voiceStyleMenu" role="listbox">
+                    ${VOICE_AI_STYLES.map(it => `
+                      <button type="button" class="dropdown-item ${aiStyle === it.key ? 'selected' : ''}" data-voice-style="${it.key}">
+                        <span>${it.name}</span>
+                        ${aiStyle === it.key ? checkSvg : ''}
+                      </button>
+                    `).join('')}
+                  </div>
+                </div>
+                <button class="switch ${aiPolish ? 'on' : ''}" data-toggle="voice_ai_polish" aria-label="口述润色"></button>
+              </div>
+            </div>
+
+            <div class="setting-row" data-demo="voice_selection_rewrite">
+              <div class="row-title">选区语音改写</div>
+              <div class="row-right">
+                <button class="switch ${selRewrite ? 'on' : ''}" data-toggle="voice_selection_rewrite" aria-label="选区语音改写"></button>
+              </div>
+            </div>
+
+            <div class="setting-row" data-demo="voice_translate">
+              <div class="row-title">语音翻译</div>
+              <div class="row-right" style="gap:10px">
+                <span class="kbd-group" aria-hidden="true"><kbd>右 Alt</kbd><span class="kbd-plus">+</span><kbd>空格</kbd></span>
+                <div class="dropdown-wrap" id="voiceTransDropWrap">
+                  <button type="button" class="select-trigger" id="btnVoiceTransDrop" aria-haspopup="listbox" aria-expanded="${state.voiceTransOpen ? 'true' : 'false'}">
+                    <span>${voiceTranslateLangName(transTarget)}</span>
+                    ${chevDownSvg}
+                  </button>
+                  <div class="dropdown-menu ${state.voiceTransOpen ? 'open' : ''}" id="voiceTransMenu" role="listbox">
+                    ${VOICE_TRANSLATE_LANGS.map(it => `
+                      <button type="button" class="dropdown-item ${transTarget === it.key ? 'selected' : ''}" data-voice-trans="${it.key}">
+                        <span>${it.name}</span>
+                        ${transTarget === it.key ? checkSvg : ''}
+                      </button>
+                    `).join('')}
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
-          `}
         </div>
       </div>
     `;
@@ -10820,13 +10831,28 @@
     root.querySelectorAll('[data-toggle]').forEach(el => {
       el.onclick = () => {
         const key = el.dataset.toggle;
-        const turningOnVoice = key === 'voice_enabled' && !state.data.prefs.voice_enabled;
+        const turningOn = !state.data.prefs[key];
+        const turningOnVoice = key === 'voice_enabled' && turningOn;
+        const turningOnLlmFeat = turningOn && ['voice_ai_polish', 'voice_lookup_enabled', 'voice_selection_rewrite'].includes(key);
         savePrefs(p => {
           p[key] = !p[key];
           if (key === 'voice_floating_bar') {
             p.voice_bar_mode = p[key] ? 'always' : 'off';
           }
         });
+        if (turningOnLlmFeat) {
+          const v = state.data.voice || {};
+          const p = state.data.prefs || {};
+          const llmIsLocal = isLocalApiUrl(p.voice_ai_base_url || '');
+          const llmSavedReady = Boolean(v.has_llm_api_key) || llmIsLocal;
+          if (!llmSavedReady) {
+            showToast(state.aiSubTab === 'voice'
+              ? '已开启，请先在「文字 AI」配置模型与密钥后生效'
+              : '已开启，填入 API Key 并保存配置后生效');
+          } else if (isAiDraftDirty('text')) {
+            showToast('已开启，文字 AI 接口有未保存更改');
+          }
+        }
         if (turningOnVoice) {
           const v = state.data.voice || {};
           const p = state.data.prefs || {};
@@ -11292,20 +11318,6 @@
         }
       };
     });
-    const btnExpandVoiceCloud = $('#btnExpandVoiceCloud');
-    if (btnExpandVoiceCloud) {
-      btnExpandVoiceCloud.onclick = () => {
-        state.aiCloudExpandedInLocal = true;
-        render();
-      };
-    }
-    const btnCollapseVoiceCloud = $('#btnCollapseVoiceCloud');
-    if (btnCollapseVoiceCloud) {
-      btnCollapseVoiceCloud.onclick = () => {
-        state.aiCloudExpandedInLocal = false;
-        render();
-      };
-    }
     const btnToggleVoiceKeyVis = $('#btnToggleVoiceKeyVis');
     if (btnToggleVoiceKeyVis) {
       btnToggleVoiceKeyVis.onclick = () => {
@@ -11382,30 +11394,30 @@
         if (d.customMode) {
           state.aiCustomMemory.voice = { url: u, model: m };
         }
-        await savePrefs(p => {
+        const prefsOk = await savePrefs(p => {
           p.voice_cloud_base_url = u;
           p.voice_cloud_model = m;
         }, '');
+        if (!prefsOk) return;
+        d.url = u;
+        d.model = m;
+        d.syncedUrl = u;
+        d.syncedModel = m;
         if (val) {
           const res = await rpc('voice_save_api_key', { api_key: val });
           if (res && res.ok) {
             state.data.voice = res.data;
             d.key = '';
-            d.url = u;
-            d.model = m;
-            d.syncedUrl = u;
-            d.syncedModel = m;
             state.voiceTestState = null;
             showToast('语音 AI 配置与密钥已保存');
             render();
           } else {
-            showToast((res && res.error) || '密钥保存失败');
+            const errMsg = (res && res.error) || '密钥保存失败';
+            state.voiceTestState = { ok: false, msg: `地址已保存，密钥未写入：${errMsg}` };
+            showToast(`地址已保存，但密钥保存失败：${errMsg}`);
+            render();
           }
         } else {
-          d.url = u;
-          d.model = m;
-          d.syncedUrl = u;
-          d.syncedModel = m;
           state.voiceTestState = null;
           showToast('语音 AI 配置已保存');
           render();
@@ -11414,16 +11426,18 @@
     }
     const btnClearKey = $('#btnClearVoiceKey');
     if (btnClearKey) {
-      btnClearKey.onclick = async () => {
-        const res = await rpc('voice_save_api_key', { api_key: '' });
-        if (res && res.ok) {
-          state.data.voice = res.data;
-          const d = getAiDraft('voice');
-          d.key = '';
-          state.voiceTestState = null;
-          showToast('已清除云端语音 API Key');
-          render();
-        }
+      btnClearKey.onclick = () => {
+        openConfirm('清除云端语音密钥', '将删除本机加密保存的语音 API Key，使用云端识别前需重新填写。', '清除密钥', async () => {
+          const res = await rpc('voice_save_api_key', { api_key: '' });
+          if (res && res.ok) {
+            state.data.voice = res.data;
+            const d = getAiDraft('voice');
+            d.key = '';
+            state.voiceTestState = null;
+            showToast('已清除云端语音 API Key');
+            render();
+          }
+        });
       };
     }
 
@@ -11793,30 +11807,30 @@
         if (d.customMode) {
           state.aiCustomMemory.text = { url: u, model: m };
         }
-        await savePrefs(p => {
+        const prefsOk = await savePrefs(p => {
           p.voice_ai_base_url = u;
           p.voice_ai_model = m;
         }, '');
+        if (!prefsOk) return;
+        d.url = u;
+        d.model = m;
+        d.syncedUrl = u;
+        d.syncedModel = m;
         if (val) {
           const res = await rpc('voice_save_llm_key', { api_key: val });
           if (res && res.ok) {
             if (res.data && res.data.voice) state.data.voice = res.data.voice;
             d.key = '';
-            d.url = u;
-            d.model = m;
-            d.syncedUrl = u;
-            d.syncedModel = m;
             state.voiceLlmTestState = null;
             showToast('文字 AI 配置与密钥已保存');
             render();
           } else {
-            showToast((res && res.error) || '密钥保存失败');
+            const errMsg = (res && res.error) || '密钥保存失败';
+            state.voiceLlmTestState = { ok: false, msg: `地址已保存，密钥未写入：${errMsg}` };
+            showToast(`地址已保存，但密钥保存失败：${errMsg}`);
+            render();
           }
         } else {
-          d.url = u;
-          d.model = m;
-          d.syncedUrl = u;
-          d.syncedModel = m;
           state.voiceLlmTestState = null;
           showToast('文字 AI 配置已保存');
           render();
@@ -11825,16 +11839,18 @@
     }
     const btnClearAiKey = $('#btnClearVoiceAiKey');
     if (btnClearAiKey) {
-      btnClearAiKey.onclick = async () => {
-        const res = await rpc('voice_save_llm_key', { api_key: '' });
-        if (res && res.ok) {
-          if (res.data && res.data.voice) state.data.voice = res.data.voice;
-          const d = getAiDraft('text');
-          d.key = '';
-          state.voiceLlmTestState = null;
-          showToast('已清除文字 AI API Key');
-          render();
-        }
+      btnClearAiKey.onclick = () => {
+        openConfirm('清除文字 AI 密钥', '将删除本机加密保存的 API Key，翻译、划词与润色需重新填写密钥后方可使用。', '清除密钥', async () => {
+          const res = await rpc('voice_save_llm_key', { api_key: '' });
+          if (res && res.ok) {
+            if (res.data && res.data.voice) state.data.voice = res.data.voice;
+            const d = getAiDraft('text');
+            d.key = '';
+            state.voiceLlmTestState = null;
+            showToast('已清除文字 AI API Key');
+            render();
+          }
+        });
       };
     }
     const btnTestAi = $('#btnTestVoiceAi');
@@ -14213,7 +14229,15 @@
   });
 
   $('#btnMin').onclick = () => postWindowCmd('minimize');
-  $('#btnClose').onclick = () => postWindowCmd('close');
+  $('#btnClose').onclick = () => {
+    if (state.data && (isAiDraftDirty('text') || isAiDraftDirty('voice'))) {
+      openConfirm('有未保存的 AI 接口更改', '关闭窗口将放弃尚未保存的接口地址、模型或密钥草稿。', '仍要关闭', () => {
+        postWindowCmd('close');
+      });
+      return;
+    }
+    postWindowCmd('close');
+  };
   $('#backBtn').onclick = () => {
     state.fuzzySubpage = false;
     $('#scrollBody').scrollTop = 0;
