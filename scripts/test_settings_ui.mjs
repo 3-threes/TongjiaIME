@@ -160,18 +160,26 @@ async function runCdpRegression(browserExe, htmlFile) {
         assert.ok(res.ok, `[${theme}] tab ${tab} failed: ${JSON.stringify(res)}`);
       }
 
-      // Check AI text/voice subtabs + offline translate model download button
+      // Check AI text/voice subtabs + offline translate model download button + style packs modal
       const aiCheck = await evalJs(`(async () => {
         document.querySelector('.nav-item[data-tab="ai"]').click();
         const dlBtn = document.querySelector('[data-dl-translate-model]');
         const hasTranslateRow = document.body.innerText.includes('离线中英翻译') && document.body.innerText.includes('OPUS-MT');
+        const hasActionRow = document.body.innerText.includes('选区文字 AI 指令条');
+        const openPrompt = document.getElementById('btnOpenAiPromptSheet');
+        if (openPrompt) openPrompt.click();
+        await new Promise(r => setTimeout(r, 80));
+        const box = document.getElementById('sheetBox');
+        const hasStyleModal = Boolean(box && box.innerText.includes('提示词与风格包'));
+        const closePrompt = document.getElementById('btnAiPromptClose');
+        if (closePrompt) closePrompt.click();
         const voiceSub = document.querySelector('[data-ai-subtab="voice"]');
         if (voiceSub) voiceSub.click();
         const voiceText = document.body.innerText;
         const hasVoiceSub = voiceText.includes('语音 AI') && (voiceText.includes('识别方式') || voiceText.includes('模型配置'));
-        return { hasTranslateRow, hasDlBtn: Boolean(dlBtn), hasVoiceSub };
+        return { hasTranslateRow, hasActionRow, hasStyleModal, hasDlBtn: Boolean(dlBtn), hasVoiceSub };
       })()`);
-      assert.ok(aiCheck.hasTranslateRow && aiCheck.hasVoiceSub, `[${theme}] AI tab check failed: ${JSON.stringify(aiCheck)}`);
+      assert.ok(aiCheck.hasTranslateRow && aiCheck.hasActionRow && aiCheck.hasStyleModal && aiCheck.hasVoiceSub, `[${theme}] AI tab check failed: ${JSON.stringify(aiCheck)}`);
 
       // Check Voice offline model selector modal shows exact real model names & descriptions
       const modalCheck = await evalJs(`(() => {

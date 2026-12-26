@@ -260,6 +260,17 @@ pub enum OverlayKind {
         on_cycle_lang: Arc<dyn Fn() + Send + Sync>,
         on_toggle_pin: Arc<dyn Fn() + Send + Sync>,
     },
+    AiActionCard {
+        actions: Vec<String>,
+        active_action: Option<usize>,
+        text: String,
+        has_result: bool,
+        loading: bool,
+        copied: bool,
+        on_action: Arc<dyn Fn(usize) + Send + Sync>,
+        on_replace: Arc<dyn Fn() + Send + Sync>,
+        on_copy: Arc<dyn Fn() + Send + Sync>,
+    },
     Notice {
         text: String,
         sub: Option<String>,
@@ -304,6 +315,8 @@ enum BtnId {
     Confirm,
     Badge,
     Copy,
+    Replace,
+    Action(usize),
     CycleLang,
     Pin,
     Fix,
@@ -1015,6 +1028,30 @@ unsafe fn measure_window_px(
             let card_h = dp(42, dpi) + body_h + dp(20, dpi);
             (card_w + dp(28, dpi), card_h + dp(26, dpi))
         }
+        OverlayKind::AiActionCard {
+            text,
+            has_result,
+            loading,
+            ..
+        } => {
+            let card_w = dp(448, dpi);
+            let body = if *loading { "AI 处理中…" } else { text.as_str() };
+            let text_max_w = (card_w - dp(36, dpi)) as f32;
+            let body_h = measure_wrapped_height_px(
+                body,
+                dpf(13.5, dpi),
+                DWRITE_FONT_WEIGHT_NORMAL,
+                text_max_w,
+            )
+            .clamp(dp(24, dpi), dp(220, dpi));
+            let foot_h = if *has_result && !*loading {
+                dp(36, dpi)
+            } else {
+                0
+            };
+            let card_h = dp(44, dpi) + body_h + foot_h + dp(22, dpi);
+            (card_w + dp(28, dpi), card_h + dp(26, dpi))
+        }
         OverlayKind::Notice { text, sub, .. } => {
             let (tw, th) = notice_target_pill_dp(text, sub.as_deref(), dpi);
             let pw = if pill_w_dp > 1.0 { pill_w_dp } else { tw };
@@ -1290,7 +1327,9 @@ unsafe fn apply_pending_show(hwnd: HWND) {
             || keep_preview
             || (was_visible && was_bar && next_is_bar)
             || (matches!(req.kind, OverlayKind::TranslateCard { .. })
-                && matches!(rt.kind, OverlayKind::TranslateCard { .. }));
+                && matches!(rt.kind, OverlayKind::TranslateCard { .. }))
+            || (matches!(req.kind, OverlayKind::AiActionCard { .. })
+                && matches!(rt.kind, OverlayKind::AiActionCard { .. }));
 
         if !keep_preview {
             rt.preview_text.clear();
@@ -1346,7 +1385,7 @@ unsafe fn apply_pending_show(hwnd: HWND) {
         }
         crate::voice::hook::set_overlay_escape_active(matches!(
             rt.kind,
-            OverlayKind::TranslateCard { .. }
+            OverlayKind::TranslateCard { .. } | OverlayKind::AiActionCard { .. }
         ));
 
         let cur_dpi = GetDpiForWindow(hwnd);
@@ -1449,6 +1488,10 @@ unsafe fn apply_pending_show(hwnd: HWND) {
                 } else {
                     Some(28_000u32)
                 };
+                (None, hide)
+            }
+            OverlayKind::AiActionCard { loading, .. } => {
+                let hide = if *loading { None } else { Some(40_000u32) };
                 (None, hide)
             }
             OverlayKind::Notice { auto_hide_ms, .. } => {
@@ -2134,6 +2177,29 @@ unsafe extern "system" fn overlay_wnd_proc(
                             hide: true,
                             cb: None,
                         },
+                        (OverlayKind::AiActionCard { on_action, .. }, Some(BtnId::Action(idx))) => {
+                            let f = Arc::clone(on_action);
+                            UpAction::Run {
+                                hide: false,
+                                cb: Some(Arc::new(move || f(idx))),
+                            }
+                        }
+                        (OverlayKind::AiActionCard { on_replace, .. }, Some(BtnId::Replace)) => {
+                            UpAction::Run {
+                                hide: true,
+                                cb: Some(Arc::clone(on_replace)),
+                            }
+                        }
+                        (OverlayKind::AiActionCard { on_copy, .. }, Some(BtnId::Copy)) => {
+                            UpAction::Run {
+                                hide: false,
+                                cb: Some(Arc::clone(on_copy)),
+                            }
+                        }
+                        (OverlayKind::AiActionCard { .. }, Some(BtnId::Close)) => UpAction::Run {
+                            hide: true,
+                            cb: None,
+                        },
                         (OverlayKind::Conflict { on_fix, .. }, Some(BtnId::Fix)) => UpAction::Run {
                             hide: true,
                             cb: Some(Arc::clone(on_fix)),
@@ -2461,6 +2527,31 @@ unsafe fn render_layered(hwnd: HWND) {
                 hover_btn,
             );
         }
+        OverlayKind::AiActionCard {
+            actions,
+            active_action,
+            text,
+            has_result,
+            loading,
+            copied,
+            ..
+        } => {
+            new_btns = paint_ai_action_card(
+                mem_dc,
+                bits as *mut u8,
+                w,
+                h,
+                dpi,
+                accent,
+                &actions,
+                active_action,
+                &text,
+                has_result,
+                loading,
+                copied,
+                hover_btn,
+            );
+        }
         OverlayKind::Notice { text, sub, tone, .. } => {
             paint_notice_card(
                 mem_dc,
@@ -2774,6 +2865,262 @@ unsafe fn paint_translate_card(
         (BtnId::Copy, copy_rc),
         (BtnId::Close, close_rc),
     ]
+}
+
+/// 静音选区文字 AI 快捷指令悬浮卡片（Alt+Q 唤起：顶栏动作胶囊 + 多行预览 + 替换原选区 / 复制）
+#[allow(clippy::too_many_arguments)]
+unsafe fn paint_ai_action_card(
+    mem_dc: HDC,
+    bits: *mut u8,
+    w: i32,
+    h: i32,
+    dpi: u32,
+    accent: u8,
+    actions: &[String],
+    active_action: Option<usize>,
+    text: &str,
+    has_result: bool,
+    loading: bool,
+    copied: bool,
+    hover_btn: Option<BtnId>,
+) -> Vec<(BtnId, RECT)> {
+    let theme = Theme::for_accent(accent, true);
+    let brand_rgb = argb_rgb(theme.brand);
+    let hover_rgb = argb_rgb(theme.hover_bg);
+    let hover_active = mix_rgb(hover_rgb, brand_rgb, 0.22);
+    let hairline_rgb = argb_rgb(theme.hairline);
+
+    let cw = (w - dp(28, dpi)).max(dp(280, dpi)) as f32;
+    let ch = (h - dp(26, dpi)).max(dp(84, dpi)) as f32;
+    let cx = (w as f32 - cw) * 0.5;
+    let cy = (h as f32 - ch) * 0.5 - dp(2, dpi) as f32;
+    let r = dp(14, dpi) as f32;
+
+    let Some((bmp, g)) = begin_pargb_graphics(bits, w, h) else {
+        return Vec::new();
+    };
+
+    fill_round_rect(
+        g,
+        cx - 3.0,
+        cy + 4.5,
+        cw + 6.0,
+        ch + 3.0,
+        r + 1.5,
+        argb(20, brand_rgb.0, brand_rgb.1, brand_rgb.2),
+    );
+    for &(expand, dy, alpha) in &[(4.5f32, 5.8f32, 10u8), (2.2, 3.2, 14), (0.8, 1.4, 18)] {
+        fill_round_rect(
+            g,
+            cx - expand,
+            cy + dy - expand * 0.35,
+            cw + expand * 2.0,
+            ch + expand * 1.25,
+            r + expand * 0.4,
+            argb(alpha, 34, 30, 56),
+        );
+    }
+    fill_round_rect(g, cx, cy, cw, ch, r, argb(253, 252, 252, 255));
+    stroke_round_rect(
+        g,
+        cx + 0.5,
+        cy + 0.5,
+        cw - 1.0,
+        ch - 1.0,
+        r - 0.5,
+        argb(195, hairline_rgb.0, hairline_rgb.1, hairline_rgb.2),
+        1.0,
+    );
+
+    let head_h = dp(36, dpi) as f32;
+    let head_y = cy + dp(6, dpi) as f32;
+    let btn_h = dp(24, dpi) as f32;
+    let btn_y = head_y + (head_h - btn_h) * 0.5;
+
+    let close_w = dp(24, dpi) as f32;
+    let close_x = cx + cw - dp(12, dpi) as f32 - close_w;
+    if hover_btn == Some(BtnId::Close) {
+        fill_round_rect(
+            g,
+            close_x,
+            btn_y,
+            close_w,
+            btn_h,
+            dp(6, dpi) as f32,
+            argb(255, hover_rgb.0, hover_rgb.1, hover_rgb.2),
+        );
+    }
+    draw_close_icon(
+        g,
+        close_x + close_w * 0.5,
+        btn_y + btn_h * 0.5,
+        dp(4, dpi) as f32,
+        argb(210, 96, 100, 120),
+        dp(1, dpi).max(1) as f32 * 1.4,
+    );
+    let close_rc = RECT {
+        left: close_x.round() as i32,
+        top: btn_y.round() as i32,
+        right: (close_x + close_w).round() as i32,
+        bottom: (btn_y + btn_h).round() as i32,
+    };
+
+    let mut btns: Vec<(BtnId, RECT)> = Vec::new();
+    let mut action_rects: Vec<(usize, RECT)> = Vec::new();
+    let mut cur_x = cx + dp(14, dpi) as f32;
+    let max_action_x = close_x - dp(8, dpi) as f32;
+    let gap = dp(6, dpi) as f32;
+    for (idx, label) in actions.iter().enumerate() {
+        let tw = measure_text_px(label, dpf(11.8, dpi), DWRITE_FONT_WEIGHT_MEDIUM);
+        let bw = (tw + dp(16, dpi)).clamp(dp(42, dpi), dp(88, dpi)) as f32;
+        if cur_x + bw > max_action_x {
+            break;
+        }
+        let is_active = active_action == Some(idx);
+        let is_hover = hover_btn == Some(BtnId::Action(idx));
+        let bg = if is_active {
+            theme.brand
+        } else if is_hover {
+            argb(255, hover_active.0, hover_active.1, hover_active.2)
+        } else {
+            argb(255, hover_rgb.0, hover_rgb.1, hover_rgb.2)
+        };
+        fill_round_rect(g, cur_x, btn_y, bw, btn_h, dp(7, dpi) as f32, bg);
+        let rc = RECT {
+            left: cur_x.round() as i32,
+            top: btn_y.round() as i32,
+            right: (cur_x + bw).round() as i32,
+            bottom: (btn_y + btn_h).round() as i32,
+        };
+        btns.push((BtnId::Action(idx), rc));
+        action_rects.push((idx, rc));
+        cur_x += bw + gap;
+    }
+    btns.push((BtnId::Close, close_rc));
+
+    let div_y = head_y + head_h + dp(2, dpi) as f32;
+    fill_round_rect(
+        g,
+        cx + dp(14, dpi) as f32,
+        div_y,
+        cw - dp(28, dpi) as f32,
+        1.0,
+        0.5,
+        argb(120, hairline_rgb.0, hairline_rgb.1, hairline_rgb.2),
+    );
+
+    let show_foot = has_result && !loading;
+    let mut replace_rc = None;
+    let mut copy_rc = None;
+    if show_foot {
+        let foot_h = dp(26, dpi) as f32;
+        let foot_y = cy + ch - dp(12, dpi) as f32 - foot_h;
+        let rep_w = dp(82, dpi) as f32;
+        let rep_x = cx + cw - dp(14, dpi) as f32 - rep_w;
+        let rep_bg = if hover_btn == Some(BtnId::Replace) {
+            theme.brand_strong
+        } else {
+            theme.brand
+        };
+        fill_round_rect(g, rep_x, foot_y, rep_w, foot_h, dp(7, dpi) as f32, rep_bg);
+        let rrc = RECT {
+            left: rep_x.round() as i32,
+            top: foot_y.round() as i32,
+            right: (rep_x + rep_w).round() as i32,
+            bottom: (foot_y + foot_h).round() as i32,
+        };
+        btns.push((BtnId::Replace, rrc));
+        replace_rc = Some(rrc);
+
+        let copy_w = dp(if copied { 56 } else { 46 }, dpi) as f32;
+        let copy_x = rep_x - dp(8, dpi) as f32 - copy_w;
+        let copy_bg = if copied {
+            argb(255, hover_active.0, hover_active.1, hover_active.2)
+        } else if hover_btn == Some(BtnId::Copy) {
+            argb(255, hover_active.0, hover_active.1, hover_active.2)
+        } else {
+            argb(255, hover_rgb.0, hover_rgb.1, hover_rgb.2)
+        };
+        fill_round_rect(g, copy_x, foot_y, copy_w, foot_h, dp(7, dpi) as f32, copy_bg);
+        let crc = RECT {
+            left: copy_x.round() as i32,
+            top: foot_y.round() as i32,
+            right: (copy_x + copy_w).round() as i32,
+            bottom: (foot_y + foot_h).round() as i32,
+        };
+        btns.push((BtnId::Copy, crc));
+        copy_rc = Some(crc);
+    }
+
+    end_pargb_graphics(bmp, g);
+    GdiFlush();
+
+    let copy_label = if copied { "已复制" } else { "复制" };
+    let mut text_items: Vec<DWriteItem<'_>> = Vec::with_capacity(action_rects.len() + 2);
+    for (idx, rc) in action_rects {
+        text_items.push(DWriteItem {
+            text: &actions[idx],
+            rc,
+            size_px: dpf(11.8, dpi),
+            weight: DWRITE_FONT_WEIGHT_MEDIUM,
+            color: if active_action == Some(idx) {
+                theme.selected_text
+            } else {
+                theme.text
+            },
+            center: true,
+        });
+    }
+    if let Some(rc) = replace_rc {
+        text_items.push(DWriteItem {
+            text: "替换原选区",
+            rc,
+            size_px: dpf(11.5, dpi),
+            weight: DWRITE_FONT_WEIGHT_MEDIUM,
+            color: theme.selected_text,
+            center: true,
+        });
+    }
+    if let Some(rc) = copy_rc {
+        text_items.push(DWriteItem {
+            text: copy_label,
+            rc,
+            size_px: dpf(11.5, dpi),
+            weight: DWRITE_FONT_WEIGHT_MEDIUM,
+            color: theme.text,
+            center: true,
+        });
+    }
+    draw_dwrite_batch(mem_dc, w, h, &text_items);
+
+    let body_text = if loading { "AI 处理中…" } else { text };
+    let body_bottom = if show_foot {
+        (cy + ch - dp(44, dpi) as f32).round() as i32
+    } else {
+        (cy + ch - dp(12, dpi) as f32).round() as i32
+    };
+    let body_rc = RECT {
+        left: (cx + dp(16, dpi) as f32).round() as i32,
+        top: (div_y + dp(10, dpi) as f32).round() as i32,
+        right: (cx + cw - dp(16, dpi) as f32).round() as i32,
+        bottom: body_bottom,
+    };
+    draw_dwrite_wrapped(
+        mem_dc,
+        w,
+        h,
+        body_text,
+        body_rc,
+        dpf(13.5, dpi),
+        DWRITE_FONT_WEIGHT_NORMAL,
+        if loading || !has_result {
+            theme.text_dim
+        } else {
+            theme.text
+        },
+    );
+
+    btns
 }
 
 unsafe fn draw_close_icon(g: *mut GpGraphics, cx: f32, cy: f32, half: f32, color: u32, width: f32) {

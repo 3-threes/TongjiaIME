@@ -1791,3 +1791,56 @@
       transition: none !important;
     }
   }
+
+  .ai-styles-scroll {
+    max-height: 54vh;
+    overflow-y: auto;
+  }
+  .ai-style-sec-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    margin-bottom: 6px;
+  }
+  .ai-style-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .ai-style-empty {
+    font-size: 12px;
+    color: var(--text-muted);
+    text-align: center;
+    padding: 14px 8px;
+    border: 1px dashed var(--border-divider);
+    border-radius: 10px;
+  }
+  .ai-style-card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px;
+    border-radius: 10px;
+    border: 1px solid var(--border-divider);
+    background: var(--bg-card);
+  }
+  .ai-style-card-top {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .ai-style-name {
+    width: 118px;
+    flex-shrink: 0;
+  }
+  .ai-style-apps {
+    flex: 1;
+    min-width: 0;
+  }
+  .ai-style-prompt {
+    min-height: 52px;
+    font-size: 12px;
+  }

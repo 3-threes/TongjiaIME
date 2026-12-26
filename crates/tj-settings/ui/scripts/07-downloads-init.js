@@ -88,6 +88,12 @@
           if (state.tab === 'ai') render();
         }
       }).catch(() => {});
+      rpc('ai_styles_list').then(stRes => {
+        if (stRes && stRes.ok && stRes.data && Array.isArray(stRes.data.items)) {
+          state.aiStyles = stRes.data.items;
+          if (state.tab === 'ai') render();
+        }
+      }).catch(() => {});
       if (isWubiScheme(state.data.prefs.shuangpin)) {
         state.lastWubi = state.data.prefs.shuangpin;
       } else if (isCangjieScheme(state.data.prefs.shuangpin)) {

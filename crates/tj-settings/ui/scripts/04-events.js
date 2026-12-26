@@ -803,7 +803,12 @@
     }
     const btnOpenAiPromptSheet = $('#btnOpenAiPromptSheet');
     if (btnOpenAiPromptSheet) {
-      btnOpenAiPromptSheet.onclick = () => {
+      btnOpenAiPromptSheet.onclick = async () => {
+        const res = await rpc('ai_styles_list').catch(() => null);
+        if (res && res.ok && res.data && Array.isArray(res.data.items)) {
+          state.aiStyles = res.data.items;
+        }
+        state.aiStylesDraft = structuredClone(state.aiStyles || []);
         state.activeModal = 'ai_prompt';
         renderSheetModal();
       };
@@ -1100,6 +1105,7 @@
         state.voiceHistQuery = '';
         const res = await rpc('voice_history_list', { mode: 'all', query: '', limit: 80 });
         state.voiceHistItems = (res && res.ok && res.data && Array.isArray(res.data.items)) ? res.data.items : [];
+        state.voiceRetryEngines = (res && res.ok && res.data && Array.isArray(res.data.retry_engines)) ? res.data.retry_engines : [];
         state.activeModal = 'voice_history';
         renderSheetModal();
       };

@@ -314,24 +314,57 @@
 
     if (state.activeModal === 'ai_prompt') {
       const curPrompt = p.voice_ai_custom_prompt || '';
+      const packs = Array.isArray(state.aiStylesDraft) ? state.aiStylesDraft : (state.aiStyles || []);
       box.innerHTML = `
         <div class="lex-head">
-          <div class="lex-title"><span>自定义提示词</span></div>
+          <div class="lex-title"><span>提示词与风格包</span></div>
           <button class="lex-close-btn" id="btnAiPromptClose" aria-label="关闭" type="button">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
           </button>
         </div>
-        <div class="ai-sheet-body">
-          <textarea id="aiPromptModalArea" class="ai-prompt-textarea" placeholder="例如：保持口语自然，专业术语保留英文">${escapeHtml(curPrompt)}</textarea>
+        <div class="ai-sheet-body ai-styles-scroll">
+          <div class="ai-style-sec-head">
+            <span>全局补充提示词</span>
+          </div>
+          <textarea id="aiPromptModalArea" class="ai-prompt-textarea" style="min-height:76px;" placeholder="例如：保持口语自然，专业术语保留英文">${escapeHtml(curPrompt)}</textarea>
+          <div class="ai-style-sec-head" style="margin-top:14px;">
+            <span>自定义风格包（按应用自动切换，并同步到 Alt+Q）</span>
+            <button type="button" class="btn-text-subtle" id="btnAddAiStylePack">+ 添加</button>
+          </div>
+          <div class="ai-style-list" id="aiStylePackList">
+            ${packs.length === 0 ? '<div class="ai-style-empty">暂无风格包，点击右上角添加</div>' : packs.map((pk, idx) => `
+              <div class="ai-style-card" data-pack-idx="${idx}">
+                <div class="ai-style-card-top">
+                  <input class="ai-input ai-style-name" data-pack-field="name" data-pack-idx="${idx}" value="${escapeHtml(pk.name || '')}" placeholder="风格名（如 英文 PR）" maxlength="24" />
+                  <input class="ai-input ai-style-apps mono" data-pack-field="apps" data-pack-idx="${idx}" value="${escapeHtml(Array.isArray(pk.apps) ? pk.apps.join(', ') : '')}" placeholder="绑定进程（如 Code.exe, WeChat.exe）" />
+                  <button type="button" class="voice-mini-btn danger" data-pack-del="${idx}">删</button>
+                </div>
+                <textarea class="ai-prompt-textarea ai-style-prompt" data-pack-field="prompt" data-pack-idx="${idx}" placeholder="风格要求，如：改写为简洁地道的技术英文">${escapeHtml(pk.prompt || '')}</textarea>
+              </div>
+            `).join('')}
+          </div>
         </div>
         <div class="lex-foot">
-          <button type="button" class="btn-text-subtle" id="btnAiPromptClear" ${curPrompt ? '' : 'disabled'}>清空</button>
+          <button type="button" class="btn-text-subtle" id="btnAiPromptClear" ${curPrompt ? '' : 'disabled'}>清空全局</button>
           <div style="display:inline-flex;gap:8px;align-items:center;">
             <button type="button" class="btn-text-subtle" id="btnAiPromptCancel">取消</button>
             <button type="button" class="btn-pill-done" id="btnAiPromptSave">保存</button>
           </div>
         </div>
       `;
+      const collectDraft = () => {
+        const list = [];
+        box.querySelectorAll('.ai-style-card').forEach((card, idx) => {
+          const name = (card.querySelector('[data-pack-field="name"]')?.value || '').trim();
+          const appsRaw = (card.querySelector('[data-pack-field="apps"]')?.value || '').trim();
+          const prompt = (card.querySelector('[data-pack-field="prompt"]')?.value || '').trim();
+          const prev = packs[idx];
+          const apps = appsRaw ? appsRaw.split(/[,，\s]+/).map(s => s.trim()).filter(Boolean) : [];
+          list.push({ id: (prev && prev.id) || `style-${Date.now()}-${idx}`, name, prompt, apps });
+        });
+        state.aiStylesDraft = list;
+        return list;
+      };
       const closePrompt = () => { state.activeModal = null; renderSheetModal(); };
       $('#btnAiPromptClose').onclick = closePrompt;
       $('#btnAiPromptCancel').onclick = closePrompt;
@@ -339,10 +372,37 @@
         const ta = $('#aiPromptModalArea');
         if (ta) ta.value = '';
       };
+      const btnAdd = $('#btnAddAiStylePack');
+      if (btnAdd) {
+        btnAdd.onclick = () => {
+          const cur = collectDraft();
+          cur.push({ id: `style-${Date.now()}`, name: '', prompt: '', apps: [] });
+          state.aiStylesDraft = cur;
+          renderSheetModal();
+        };
+      }
+      box.querySelectorAll('[data-pack-del]').forEach(btn => {
+        btn.onclick = () => {
+          const idx = Number(btn.dataset.packDel);
+          const cur = collectDraft();
+          cur.splice(idx, 1);
+          state.aiStylesDraft = cur;
+          renderSheetModal();
+        };
+      });
       $('#btnAiPromptSave').onclick = async () => {
         const val = ($('#aiPromptModalArea') && $('#aiPromptModalArea').value) || '';
-        await savePrefs(pr => { pr.voice_ai_custom_prompt = val; }, val.trim() ? '自定义提示词已保存' : '已清空自定义提示词');
+        const draftPacks = collectDraft().filter(pk => pk.name && pk.prompt);
+        await savePrefs(pr => { pr.voice_ai_custom_prompt = val; }, '');
+        const res = await rpc('ai_styles_save', { items: draftPacks }).catch(() => null);
+        if (res && res.ok && res.data && Array.isArray(res.data.items)) {
+          state.aiStyles = res.data.items;
+        } else {
+          state.aiStyles = draftPacks;
+        }
+        showToast('提示词与风格包已保存');
         closePrompt();
+        render();
       };
       mask.onclick = e => { if (e.target === mask) closePrompt(); };
       mask.classList.add('open');
@@ -644,6 +704,7 @@
                   <span>${fmtTime(it.timestamp)}</span>
                 </div>
                 <div class="voice-hist-acts">
+                  ${it.can_retry ? `<button type="button" class="voice-mini-btn" data-vh-retry="${it.id}">换引擎重转</button>` : ''}
                   <button type="button" class="voice-mini-btn" data-vh-copy="${it.id}">复制</button>
                   <button type="button" class="voice-mini-btn danger" data-vh-del="${it.id}">删除</button>
                 </div>
@@ -662,8 +723,25 @@
       const reloadHist = async () => {
         const res = await rpc('voice_history_list', { mode: state.voiceHistMode || 'all', query: state.voiceHistQuery || '', limit: 80 });
         state.voiceHistItems = (res && res.ok && res.data && Array.isArray(res.data.items)) ? res.data.items : [];
+        state.voiceRetryEngines = (res && res.ok && res.data && Array.isArray(res.data.retry_engines)) ? res.data.retry_engines : [];
         renderSheetModal();
       };
+      box.querySelectorAll('[data-vh-retry]').forEach(btn => {
+        btn.onclick = async () => {
+          const id = Number(btn.dataset.vhRetry);
+          btn.disabled = true;
+          btn.textContent = '重转中…';
+          const res = await rpc('voice_retry_audio', { id, engine: 'auto' }).catch(() => null);
+          if (res && res.ok) {
+            showToast(`已用 ${res.data?.engine || '备选引擎'} 重转并复制`);
+            reloadHist();
+          } else {
+            showToast((res && res.error) || '录音缓存已过期');
+            btn.disabled = false;
+            btn.textContent = '换引擎重转';
+          }
+        };
+      });
       $('#btnVoiceHistClose').onclick = closeHist;
       $('#btnVoiceHistDone').onclick = closeHist;
       box.querySelectorAll('[data-vh-mode]').forEach(btn => {

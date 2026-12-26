@@ -20,6 +20,7 @@ pub mod llm;
 pub(crate) mod model_cache;
 pub mod overlay;
 pub mod phrases;
+pub mod styles;
 mod target;
 use target::inspect_foreground_tsf;
 #[cfg(test)]
@@ -32,11 +33,13 @@ use history::{VoiceHistoryItem, VoiceHistoryStore};
 use llm::LlmConfig;
 use model_cache::IdleCache;
 use overlay::{NoticeTone, OverlayAnchor, OverlayKind, OverlayShowReq};
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
+use styles::{AiStylePack, AiStyleStore};
 use tj_asr::{
     qwen3_asr_files_present, qwen3_asr_total_bytes, vad_model_present, x_asr_files_present,
     Qwen3Asr, SileroVad, XAsr, VAD_MODEL_FILE,
@@ -285,17 +288,55 @@ struct LookupCardState {
     anchor: OverlayAnchor,
 }
 
+#[derive(Clone)]
+struct AiActionItem {
+    key: String,
+    label: String,
+    custom_prompt: Option<String>,
+}
+
+#[derive(Clone)]
+struct AiActionCardState {
+    source_text: String,
+    target_hwnd: isize,
+    actions: Vec<AiActionItem>,
+    active_action: Option<usize>,
+    result_text: String,
+    has_result: bool,
+    loading: bool,
+    copied: bool,
+    anchor: OverlayAnchor,
+}
+
+const MAX_RECENT_AUDIO_CLIPS: usize = 3;
+const RECENT_AUDIO_TTL: Duration = Duration::from_secs(300);
+
+#[derive(Clone)]
+struct CachedVoiceClip {
+    clip_id: u64,
+    history_id: Option<u64>,
+    pcm_16k: Vec<f32>,
+    created_at: Instant,
+    app_exe: Option<String>,
+    app_name: String,
+    last_engine: String,
+}
+
 pub struct VoiceController {
     data_dir: PathBuf,
     api_key_path: PathBuf,
     llm_key_path: PathBuf,
     vocab_path: PathBuf,
     history: VoiceHistoryStore,
+    styles: AiStyleStore,
+    recent_audio: Mutex<VecDeque<CachedVoiceClip>>,
+    next_clip_id: AtomicUsize,
     notify_hwnd: isize,
     stage: Mutex<VoiceStage>,
     generation: AtomicUsize,
     jobs: VoiceJobs,
     lookup_state: Mutex<Option<LookupCardState>>,
+    ai_action_state: Mutex<Option<AiActionCardState>>,
     mic_test: Mutex<Option<capture::MicTestMonitor>>,
     ai_cooldown_until: Mutex<Option<Instant>>,
     ai_unconfigured_hint_until: Mutex<Option<Instant>>,
@@ -314,17 +355,22 @@ impl VoiceController {
         let llm_key_path = prefs_dir.join("voice_llm_api_key.bin");
         let vocab_path = prefs_dir.join("voice_vocab.txt");
         let history_path = prefs_dir.join("voice_history.jsonl");
+        let styles_path = prefs_dir.join("ai_styles.json");
         Self {
             data_dir,
             api_key_path,
             llm_key_path,
             vocab_path,
             history: VoiceHistoryStore::open(history_path),
+            styles: AiStyleStore::open(styles_path),
+            recent_audio: Mutex::new(VecDeque::with_capacity(MAX_RECENT_AUDIO_CLIPS)),
+            next_clip_id: AtomicUsize::new(1),
             notify_hwnd,
             stage: Mutex::new(VoiceStage::Idle),
             generation: AtomicUsize::new(0),
             jobs: VoiceJobs::default(),
             lookup_state: Mutex::new(None),
+            ai_action_state: Mutex::new(None),
             mic_test: Mutex::new(None),
             ai_cooldown_until: Mutex::new(None),
             ai_unconfigured_hint_until: Mutex::new(None),
@@ -491,6 +537,542 @@ impl VoiceController {
 
     pub fn clear_history(&self) {
         self.history.clear();
+    }
+
+    pub fn list_style_packs(&self) -> Vec<AiStylePack> {
+        self.styles.list()
+    }
+
+    pub fn save_style_packs(&self, items: Vec<AiStylePack>) -> Result<Vec<AiStylePack>, String> {
+        self.styles.save_all(items)
+    }
+
+    fn prune_recent_audio(queue: &mut VecDeque<CachedVoiceClip>) {
+        let now = Instant::now();
+        queue.retain(|c| now.duration_since(c.created_at) <= RECENT_AUDIO_TTL);
+        while queue.len() > MAX_RECENT_AUDIO_CLIPS {
+            queue.pop_back();
+        }
+    }
+
+    fn cache_recent_audio(
+        &self,
+        pcm_16k: Vec<f32>,
+        app_exe: Option<String>,
+        app_name: String,
+        last_engine: String,
+    ) -> u64 {
+        let clip_id = self.next_clip_id.fetch_add(1, Ordering::Relaxed) as u64;
+        if let Ok(mut q) = self.recent_audio.lock() {
+            Self::prune_recent_audio(&mut q);
+            q.push_front(CachedVoiceClip {
+                clip_id,
+                history_id: None,
+                pcm_16k,
+                created_at: Instant::now(),
+                app_exe,
+                app_name,
+                last_engine,
+            });
+            while q.len() > MAX_RECENT_AUDIO_CLIPS {
+                q.pop_back();
+            }
+        }
+        clip_id
+    }
+
+    fn attach_history_to_clip(&self, clip_id: u64, history_id: u64, engine: &str) {
+        if let Ok(mut q) = self.recent_audio.lock() {
+            if let Some(c) = q.iter_mut().find(|c| c.clip_id == clip_id) {
+                c.history_id = Some(history_id);
+                c.last_engine = engine.to_string();
+            }
+        }
+    }
+
+    pub fn has_cached_audio_for_history(&self, history_id: u64) -> bool {
+        let Ok(mut q) = self.recent_audio.lock() else {
+            return false;
+        };
+        Self::prune_recent_audio(&mut q);
+        q.iter().any(|c| c.history_id == Some(history_id))
+    }
+
+    pub fn available_retry_engines(&self, prefs: &UserPrefs) -> Vec<(&'static str, &'static str)> {
+        let mut out = Vec::new();
+        if Self::tier_files_present("standard", &self.x_asr_dir_for_tier("standard")) {
+            out.push(("standard", "X-ASR-zh-en"));
+        }
+        if Self::tier_files_present("large", &self.x_asr_dir_for_tier("large")) {
+            out.push(("large", "Qwen3-ASR-0.6B"));
+        }
+        if self.has_usable_cloud(prefs) {
+            out.push(("cloud", "云端语音 AI"));
+        }
+        out
+    }
+
+    /// 供设置页历史面板或 `Alt + R` 重转指定内存缓存音频。
+    /// `engine`: `"standard"` | `"large"` | `"cloud"` | `"auto"`（自动挑备选高精度引擎）。
+    pub fn retranscribe_cached(
+        self: &Arc<Self>,
+        core: &Arc<ServiceCore>,
+        history_id: Option<u64>,
+        engine: &str,
+    ) -> Result<(String, String), String> {
+        let clip = {
+            let mut q = self
+                .recent_audio
+                .lock()
+                .map_err(|_| "音频缓存锁异常".to_string())?;
+            Self::prune_recent_audio(&mut q);
+            match history_id {
+                Some(hid) => q.iter().find(|c| c.history_id == Some(hid)).cloned(),
+                None => q.front().cloned(),
+            }
+        }
+        .ok_or_else(|| "最近 5 分钟内无可重转的录音缓存".to_string())?;
+
+        let prefs = core.snapshot_prefs();
+        let (vocab_entries, vocab_terms) = self.collect_vocab_terms(core);
+        let cloud_prompt = enhance::build_cloud_hotword_prompt(&vocab_terms);
+        let chosen = self.pick_retry_engine(&prefs, engine, &clip.last_engine)?;
+
+        let (raw_asr, base_engine) = match chosen {
+            "cloud" => {
+                let api_key = cloud::load_encrypted_api_key(&self.api_key_path);
+                let cfg = CloudConfig {
+                    base_url: prefs.voice_cloud_base_url.clone(),
+                    api_key,
+                    model: prefs.voice_cloud_model.clone(),
+                    language: prefs.voice_language.clone(),
+                };
+                let t0 = Instant::now();
+                let txt = cloud::transcribe_cloud_with_prompt(
+                    &cfg,
+                    &clip.pcm_16k,
+                    cloud_prompt.as_deref(),
+                )?;
+                crate::record_voice_ai_usage(
+                    true,
+                    (clip.pcm_16k.len() as u64) / 16,
+                    t0.elapsed().as_millis() as u64,
+                );
+                (txt, prefs.voice_cloud_model.clone())
+            }
+            tier => {
+                let model = self.get_or_load_recognizer_for(tier)?;
+                let t0 = Instant::now();
+                let txt = model
+                    .transcribe(
+                        &clip.pcm_16k,
+                        prefs.voice_punctuate,
+                        &prefs.voice_language,
+                        &vocab_terms,
+                    )
+                    .map_err(|e| e.to_string())?;
+                let _ = self.recognizer.try_cached();
+                crate::record_voice_ai_usage(
+                    false,
+                    (clip.pcm_16k.len() as u64) / 16,
+                    t0.elapsed().as_millis() as u64,
+                );
+                let label = if tier == "large" {
+                    "Qwen3-ASR-0.6B".to_string()
+                } else {
+                    "X-ASR-zh-en".to_string()
+                };
+                (txt, label)
+            }
+        };
+
+        let vocab_applied = llm::apply_vocab_replacements(raw_asr.trim(), &vocab_entries);
+        let raw_clean = enhance::polish_local_fast(&vocab_applied, prefs.auto_space);
+        if raw_clean.is_empty() {
+            return Err("重转未识别到有效内容".into());
+        }
+
+        let llm_ready = self.has_usable_llm(&prefs);
+        let (final_text, engine_label) = if prefs.voice_ai_polish && llm_ready {
+            let llm_cfg = self.build_llm_config(&prefs);
+            let matched = self.styles.match_for_app(clip.app_exe.as_deref());
+            let pack_ref = matched
+                .as_ref()
+                .map(|p| (p.name.as_str(), p.prompt.as_str()));
+            match llm::polish_dictation_with_pack(
+                &llm_cfg,
+                &raw_clean,
+                &prefs.voice_ai_style,
+                clip.app_exe.as_deref(),
+                &vocab_terms,
+                pack_ref,
+            ) {
+                Ok(p) if !p.trim().is_empty() => (
+                    llm::apply_vocab_replacements(p.trim(), &vocab_entries),
+                    format!("{base_engine} + {}", prefs.voice_ai_model.trim()),
+                ),
+                _ => (raw_clean.clone(), base_engine),
+            }
+        } else {
+            (raw_clean.clone(), base_engine)
+        };
+
+        let final_out = if prefs.traditional_mode {
+            tj_filter::s2t::global().convert(&final_text)
+        } else {
+            final_text
+        };
+        let duration_ms = ((clip.pcm_16k.len() as u64) / 16).min(u32::MAX as u64) as u32;
+        let rec = self.history.record(
+            "dictate",
+            raw_clean,
+            final_out.clone(),
+            clip.app_name,
+            format!("{engine_label} · 重转"),
+            duration_ms,
+        );
+        self.attach_history_to_clip(clip.clip_id, rec.id, &engine_label);
+        Ok((final_out, engine_label))
+    }
+
+    fn pick_retry_engine(
+        &self,
+        prefs: &UserPrefs,
+        requested: &str,
+        last_engine: &str,
+    ) -> Result<&'static str, String> {
+        let has_std = Self::tier_files_present("standard", &self.x_asr_dir_for_tier("standard"));
+        let has_large = Self::tier_files_present("large", &self.x_asr_dir_for_tier("large"));
+        let has_cloud = self.has_usable_cloud(prefs);
+        match requested {
+            "standard" if has_std => Ok("standard"),
+            "large" if has_large => Ok("large"),
+            "cloud" if has_cloud => Ok("cloud"),
+            "auto" | "" => {
+                // 优先切到与上次不同的更高精度引擎
+                let last_low = last_engine.to_ascii_lowercase();
+                if last_low.contains("x-asr") {
+                    if has_large {
+                        return Ok("large");
+                    }
+                    if has_cloud {
+                        return Ok("cloud");
+                    }
+                } else if last_low.contains("qwen3") {
+                    if has_cloud {
+                        return Ok("cloud");
+                    }
+                    if has_std {
+                        return Ok("standard");
+                    }
+                } else if has_large {
+                    return Ok("large");
+                }
+                if has_large {
+                    Ok("large")
+                } else if has_cloud {
+                    Ok("cloud")
+                } else if has_std {
+                    Ok("standard")
+                } else {
+                    Err("当前没有可用的语音识别引擎".into())
+                }
+            }
+            _ => Err("所选语音引擎尚未安装或未配置".into()),
+        }
+    }
+
+    /// 全局热键 `Alt + R`：零碰右 Alt，自动换备选高精度引擎重转最近一次语音并上屏。
+    pub fn on_retry_last_hotkey(self: &Arc<Self>, core: &Arc<ServiceCore>) {
+        let prefs = core.snapshot_prefs();
+        let (accent, light, material) = resolve_theme_flags(&prefs);
+        let fg_hwnd = unsafe { GetForegroundWindow() as isize };
+        let (sid, anchor, suppressed) = inspect_foreground_tsf(core, fg_hwnd);
+        if suppressed {
+            return;
+        }
+        let has_clip = self
+            .recent_audio
+            .lock()
+            .ok()
+            .map(|mut q| {
+                Self::prune_recent_audio(&mut q);
+                !q.is_empty()
+            })
+            .unwrap_or(false);
+        if !has_clip {
+            overlay::show(OverlayShowReq {
+                kind: OverlayKind::Notice {
+                    text: "暂无可重转的近期录音".into(),
+                    sub: Some("仅在内存中保留最近 5 分钟内的录音".into()),
+                    tone: NoticeTone::Info,
+                    auto_hide_ms: 1600,
+                },
+                anchor,
+                accent,
+                light,
+                material,
+            });
+            return;
+        }
+
+        overlay::show(OverlayShowReq {
+            kind: OverlayKind::Recognizing {
+                badge: Some("换引擎重转中…".into()),
+            },
+            anchor,
+            accent,
+            light,
+            material: material.clone(),
+        });
+
+        let this = Arc::clone(self);
+        let core_c = Arc::clone(core);
+        let _ = thread::Builder::new()
+            .name("tj-voice-retry".into())
+            .spawn(move || match this.retranscribe_cached(&core_c, None, "auto") {
+                Ok((text, eng)) => {
+                    let ok = commit_voice_text(&core_c, sid, fg_hwnd, text.clone(), None);
+                    overlay::show(OverlayShowReq {
+                        kind: OverlayKind::Notice {
+                            text: if ok {
+                                format!("已用 {eng} 重转并上屏")
+                            } else {
+                                format!("已用 {eng} 重转并复制到剪贴板")
+                            },
+                            sub: Some(text.chars().take(36).collect()),
+                            tone: NoticeTone::Success,
+                            auto_hide_ms: 2000,
+                        },
+                        anchor,
+                        accent,
+                        light,
+                        material,
+                    });
+                    if !ok {
+                        unsafe {
+                            let _ = crate::write_clipboard_text_raw(&text);
+                        }
+                    }
+                }
+                Err(e) => {
+                    overlay::show(OverlayShowReq {
+                        kind: OverlayKind::Notice {
+                            text: "语音重转失败".into(),
+                            sub: Some(e),
+                            tone: NoticeTone::Warn,
+                            auto_hide_ms: 2400,
+                        },
+                        anchor,
+                        accent,
+                        light,
+                        material,
+                    });
+                }
+            });
+    }
+
+    /// 全局热键 `Alt + Q`：静音选区文字 AI 快捷指令条（无需开启语音，绝不触发右 Alt 录音）。
+    pub fn on_ai_action_hotkey(self: &Arc<Self>, core: &Arc<ServiceCore>) {
+        let prefs = core.snapshot_prefs();
+        let (accent, light, material) = resolve_theme_flags(&prefs);
+        let fg_hwnd = unsafe { GetForegroundWindow() as isize };
+        let (_, anchor, suppressed) = inspect_foreground_tsf(core, fg_hwnd);
+        if suppressed {
+            return;
+        }
+        if !self.has_usable_llm(&prefs) {
+            overlay::show(OverlayShowReq {
+                kind: OverlayKind::Notice {
+                    text: "选区文字 AI 需先配置文字 AI 接口".into(),
+                    sub: Some("请在「设置 → AI → 文字 AI」配置 API 或本地 Ollama".into()),
+                    tone: NoticeTone::Warn,
+                    auto_hide_ms: 3000,
+                },
+                anchor,
+                accent,
+                light,
+                material,
+            });
+            return;
+        }
+
+        let this = Arc::clone(self);
+        let core_c = Arc::clone(core);
+        let _ = thread::Builder::new()
+            .name("tj-ai-action-open".into())
+            .spawn(move || {
+                thread::sleep(Duration::from_millis(55));
+                let Some(selected) = capture_selected_text_safely() else {
+                    overlay::show(OverlayShowReq {
+                        kind: OverlayKind::Notice {
+                            text: "请先选中要处理的文字".into(),
+                            sub: Some("选中任意文字后按 Alt + Q 即可一键润色、精简或翻译".into()),
+                            tone: NoticeTone::Info,
+                            auto_hide_ms: 1800,
+                        },
+                        anchor,
+                        accent,
+                        light,
+                        material,
+                    });
+                    return;
+                };
+                let mut actions = vec![
+                    AiActionItem { key: "polish".into(), label: "润色".into(), custom_prompt: None },
+                    AiActionItem { key: "concise".into(), label: "精简".into(), custom_prompt: None },
+                    AiActionItem { key: "formal".into(), label: "改正式".into(), custom_prompt: None },
+                    AiActionItem { key: "translate".into(), label: "英↔中".into(), custom_prompt: None },
+                    AiActionItem { key: "bullets".into(), label: "分条".into(), custom_prompt: None },
+                ];
+                for pack in this.styles.list().into_iter().take(2) {
+                    actions.push(AiActionItem {
+                        key: format!("pack:{}", pack.id),
+                        label: pack.name,
+                        custom_prompt: Some(pack.prompt),
+                    });
+                }
+                let char_cnt = selected.chars().count();
+                let st = AiActionCardState {
+                    source_text: selected,
+                    target_hwnd: fg_hwnd,
+                    actions,
+                    active_action: None,
+                    result_text: format!("已选中 {char_cnt} 字，点击上方指令开始处理（Esc 关闭）"),
+                    has_result: false,
+                    loading: false,
+                    copied: false,
+                    anchor,
+                };
+                if let Ok(mut g) = this.ai_action_state.lock() {
+                    *g = Some(st);
+                }
+                this.render_ai_action_card(&core_c);
+            });
+    }
+
+    fn render_ai_action_card(self: &Arc<Self>, core: &Arc<ServiceCore>) {
+        let prefs = core.snapshot_prefs();
+        let (accent, light, material) = resolve_theme_flags(&prefs);
+        let snap = self.ai_action_state.lock().ok().and_then(|g| g.clone());
+        let Some(st) = snap else { return };
+
+        let labels: Vec<String> = st.actions.iter().map(|a| a.label.clone()).collect();
+
+        let this_act = Arc::clone(self);
+        let core_act = Arc::clone(core);
+        let on_action: Arc<dyn Fn(usize) + Send + Sync> = Arc::new(move |idx| {
+            let req = {
+                let Ok(mut g) = this_act.ai_action_state.lock() else {
+                    return;
+                };
+                let Some(s) = g.as_mut() else { return };
+                let Some(act) = s.actions.get(idx).cloned() else {
+                    return;
+                };
+                s.active_action = Some(idx);
+                s.loading = true;
+                s.copied = false;
+                (s.source_text.clone(), act)
+            };
+            this_act.render_ai_action_card(&core_act);
+
+            let t2 = Arc::clone(&this_act);
+            let c2 = Arc::clone(&core_act);
+            let _ = thread::Builder::new()
+                .name("tj-ai-action-run".into())
+                .spawn(move || {
+                    let prefs = c2.snapshot_prefs();
+                    let cfg = t2.build_llm_config(&prefs);
+                    let (_, vocab_terms) = t2.collect_vocab_terms(&c2);
+                    let res = llm::run_text_ai_action(
+                        &cfg,
+                        &req.0,
+                        &req.1.key,
+                        req.1.custom_prompt.as_deref(),
+                        &vocab_terms,
+                    );
+                    if let Ok(mut g) = t2.ai_action_state.lock() {
+                        if let Some(s) = g.as_mut() {
+                            s.loading = false;
+                            match res {
+                                Ok(out) if !out.trim().is_empty() => {
+                                    s.result_text = out.trim().to_string();
+                                    s.has_result = true;
+                                }
+                                Ok(_) => {
+                                    s.result_text = "AI 未返回内容，请重试".into();
+                                    s.has_result = false;
+                                }
+                                Err(e) => {
+                                    s.result_text = format!("处理失败：{e}");
+                                    s.has_result = false;
+                                }
+                            }
+                        }
+                    }
+                    t2.render_ai_action_card(&c2);
+                });
+        });
+
+        let this_copy = Arc::clone(self);
+        let core_copy = Arc::clone(core);
+        let on_copy: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            let txt = {
+                let Ok(mut g) = this_copy.ai_action_state.lock() else {
+                    return;
+                };
+                if let Some(s) = g.as_mut() {
+                    if s.has_result && !s.result_text.is_empty() {
+                        s.copied = true;
+                        Some(s.result_text.clone())
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            };
+            if let Some(t) = txt {
+                unsafe {
+                    let _ = crate::write_clipboard_text_raw(&t);
+                }
+                this_copy.render_ai_action_card(&core_copy);
+            }
+        });
+
+        let this_rep = Arc::clone(self);
+        let core_rep = Arc::clone(core);
+        let on_replace: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            let payload = this_rep
+                .ai_action_state
+                .lock()
+                .ok()
+                .and_then(|g| g.as_ref().map(|s| (s.has_result, s.result_text.clone(), s.target_hwnd)));
+            if let Some((true, txt, hwnd)) = payload {
+                if !txt.is_empty() {
+                    let _ = commit_voice_text(&core_rep, None, hwnd, txt, None);
+                }
+            }
+        });
+
+        overlay::show(OverlayShowReq {
+            kind: OverlayKind::AiActionCard {
+                actions: labels,
+                active_action: st.active_action,
+                text: st.result_text,
+                has_result: st.has_result,
+                loading: st.loading,
+                copied: st.copied,
+                on_action,
+                on_replace,
+                on_copy,
+            },
+            anchor: st.anchor,
+            accent,
+            light,
+            material,
+        });
     }
 
     pub fn list_microphones(&self) -> Vec<capture::AudioInputDevice> {
@@ -1636,6 +2218,7 @@ impl VoiceController {
                 let (vocab_entries, vocab_terms) = this.collect_vocab_terms(&core_c);
                 let cloud_prompt = enhance::build_cloud_hotword_prompt(&vocab_terms);
                 let mut low_snr = false;
+                let mut cached_clip_id: Option<u64> = None;
                 let asr_outcome = match pcm_res {
                     Err(e) => Err(e),
                     Ok(pcm) => {
@@ -1650,6 +2233,12 @@ impl VoiceController {
                                 this.filter_speech_with_vad(&enhanced.pcm)
                             {
                                 let padded = enhance::pad_speech_edges_16k(&speech_pcm, 100);
+                                cached_clip_id = Some(this.cache_recent_audio(
+                                    padded.clone(),
+                                    app_exe.clone(),
+                                    app_name.clone(),
+                                    prefs.voice_local_model.clone(),
+                                ));
                                 this.transcribe_with_prefs(
                                     &prefs,
                                     &padded,
@@ -1749,12 +2338,18 @@ impl VoiceController {
                                         if let Some(expanded) = snippet_hit {
                                             Ok((raw_clean, expanded, format!("{base_engine} · 快捷短语"), note))
                                         } else if prefs.voice_ai_polish && llm_ready {
-                                            match llm::polish_dictation(
+                                            let matched_pack =
+                                                this.styles.match_for_app(app_exe.as_deref());
+                                            let pack_ref = matched_pack
+                                                .as_ref()
+                                                .map(|p| (p.name.as_str(), p.prompt.as_str()));
+                                            match llm::polish_dictation_with_pack(
                                                 &llm_cfg,
                                                 &raw_clean,
                                                 &prefs.voice_ai_style,
                                                 app_exe.as_deref(),
                                                 &vocab_terms,
+                                                pack_ref,
                                             ) {
                                                 Ok(polished) if !polished.is_empty() => {
                                                     let fixed = llm::apply_vocab_replacements(
@@ -1837,14 +2432,17 @@ impl VoiceController {
                             VoiceSessionMode::Translate { .. } => "translate",
                             VoiceSessionMode::Rewrite { .. } => "rewrite",
                         };
-                        this.history.record(
+                        let rec = this.history.record(
                             mode_key,
                             raw_text,
                             final_text.clone(),
                             app_name.clone(),
-                            engine_label,
+                            engine_label.clone(),
                             duration_ms,
                         );
+                        if let Some(cid) = cached_clip_id {
+                            this.attach_history_to_clip(cid, rec.id, &engine_label);
+                        }
                         core_c.typing_stats.record_voice_commit(
                             &final_text,
                             (!app_name.is_empty()).then_some(app_name.as_str()),

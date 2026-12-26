@@ -2327,11 +2327,90 @@ pub fn handle_settings_rpc(core: &Arc<ServiceCore>, action: &str, payload: &str)
             }
             let req = serde_json::from_str::<Req>(payload).unwrap_or_default();
             let lim = if req.limit == 0 { 80 } else { req.limit };
+            let prefs = core.snapshot_prefs();
+            let (items_json, retry_engines): (Vec<serde_json::Value>, Vec<serde_json::Value>) =
+                if let Some(vc) = crate::VOICE_CTRL.get() {
+                    let list = vc.list_history(&req.mode, &req.query, lim);
+                    let arr = list
+                        .into_iter()
+                        .map(|it| {
+                            let can_retry = vc.has_cached_audio_for_history(it.id);
+                            let mut v = serde_json::to_value(&it).unwrap_or_default();
+                            if let Some(obj) = v.as_object_mut() {
+                                obj.insert("can_retry".into(), serde_json::Value::Bool(can_retry));
+                            }
+                            v
+                        })
+                        .collect();
+                    let engs = vc
+                        .available_retry_engines(&prefs)
+                        .into_iter()
+                        .map(|(k, label)| serde_json::json!({ "key": k, "label": label }))
+                        .collect();
+                    (arr, engs)
+                } else {
+                    (Vec::new(), Vec::new())
+                };
+            ok_json(&serde_json::json!({ "items": items_json, "retry_engines": retry_engines }))
+        }
+
+        "voice_retry_audio" => {
+            #[derive(Deserialize, Default)]
+            #[serde(default)]
+            struct Req {
+                id: Option<u64>,
+                engine: String,
+            }
+            let req = serde_json::from_str::<Req>(payload).unwrap_or_default();
+            let Some(vc) = crate::VOICE_CTRL.get() else {
+                return err_json("语音服务尚未就绪");
+            };
+            let eng = if req.engine.trim().is_empty() {
+                "auto"
+            } else {
+                req.engine.trim()
+            };
+            match vc.retranscribe_cached(core, req.id, eng) {
+                Ok((text, engine_label)) => {
+                    unsafe {
+                        let _ = crate::write_clipboard_text_raw(&text);
+                    }
+                    ok_json(&serde_json::json!({
+                        "text": text,
+                        "engine": engine_label,
+                        "copied": true
+                    }))
+                }
+                Err(e) => err_json(&e),
+            }
+        }
+
+        "ai_styles_list" => {
             let items = crate::VOICE_CTRL
                 .get()
-                .map(|vc| vc.list_history(&req.mode, &req.query, lim))
+                .map(|vc| vc.list_style_packs())
                 .unwrap_or_default();
             ok_json(&serde_json::json!({ "items": items }))
+        }
+
+        "ai_styles_save" => {
+            #[derive(Deserialize, Default)]
+            #[serde(default)]
+            struct Req {
+                items: Vec<crate::voice::styles::AiStylePack>,
+            }
+            match serde_json::from_str::<Req>(payload) {
+                Ok(req) => {
+                    let Some(vc) = crate::VOICE_CTRL.get() else {
+                        return err_json("语音服务尚未就绪");
+                    };
+                    match vc.save_style_packs(req.items) {
+                        Ok(saved) => ok_json(&serde_json::json!({ "items": saved })),
+                        Err(e) => err_json(&e),
+                    }
+                }
+                Err(_) => err_json("风格包数据格式无效"),
+            }
         }
 
         "voice_history_delete" => {

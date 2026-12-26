@@ -164,6 +164,8 @@
 
   const SHORTCUTS = [
     { title: '语音输入', keys: ['右 Alt'] },
+    { title: '选区文字 AI 指令条', keys: ['Alt', 'Q'] },
+    { title: '换引擎重转上次语音', keys: ['Alt', 'R'] },
     { title: '中英切换', keys: ['Shift'] },
     { title: '游戏 / 全局切中英', keys: ['Ctrl', 'Space'] },
     { title: '延迟转换', deferred: true, keys: ['Shift', '空格'] },
@@ -585,6 +587,23 @@
       mockDb.translateInstalled = true;
       return { ok: true };
     }
+    if (action === 'ai_styles_list') {
+      return {
+        ok: true,
+        data: {
+          items: structuredClone(mockDb.aiStyles || [
+            { id: 'pr-en', name: '英文 PR', prompt: '改写为简洁地道的技术英文，保留代码标识', apps: ['Code.exe', 'Cursor.exe'] }
+          ])
+        }
+      };
+    }
+    if (action === 'ai_styles_save') {
+      mockDb.aiStyles = Array.isArray(payload?.items) ? structuredClone(payload.items) : [];
+      return { ok: true, data: { items: structuredClone(mockDb.aiStyles) } };
+    }
+    if (action === 'voice_retry_audio') {
+      return { ok: true, data: { text: '已使用高精度引擎重新转写', engine: 'Qwen3-ASR-0.6B', copied: true } };
+    }
     if (action === 'ai_usage_reset') {
       const zero = {
         text_calls: 0, prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, estimated_calls: 0,
@@ -743,6 +762,23 @@
     if (action === 'download_translate_model') {
       mockDb.translateInstalled = true;
       return { ok: true };
+    }
+    if (action === 'ai_styles_list') {
+      return {
+        ok: true,
+        data: {
+          items: structuredClone(mockDb.aiStyles || [
+            { id: 'pr-en', name: '英文 PR', prompt: '改写为简洁地道的技术英文，保留代码标识', apps: ['Code.exe', 'Cursor.exe'] }
+          ])
+        }
+      };
+    }
+    if (action === 'ai_styles_save') {
+      mockDb.aiStyles = Array.isArray(payload?.items) ? structuredClone(payload.items) : [];
+      return { ok: true, data: { items: structuredClone(mockDb.aiStyles) } };
+    }
+    if (action === 'voice_retry_audio') {
+      return { ok: true, data: { text: '已使用高精度引擎重新转写', engine: 'Qwen3-ASR-0.6B', copied: true } };
     }
     if (action === 'ai_usage_reset') {
       const zero = {

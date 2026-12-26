@@ -147,13 +147,25 @@ fn format_vocab_hint(terms: &[String]) -> String {
     format!("\n常用专有名词与术语（请严格按此拼写）：{}", joined.join("、"))
 }
 
-/// 1. 语音口述智能润色（去语气词/改口/重复/自动分条 + 应用场景风格 + 热词保护）
+/// 1. 语音口述智能润色（去语气词/改口/重复/自动分条 + 应用场景风格或绑定风格包 + 热词保护）
+#[allow(dead_code)]
 pub fn polish_dictation(
     cfg: &LlmConfig,
     raw_text: &str,
     style: &str,
     app_exe: Option<&str>,
     vocab_terms: &[String],
+) -> Result<String, String> {
+    polish_dictation_with_pack(cfg, raw_text, style, app_exe, vocab_terms, None)
+}
+
+pub fn polish_dictation_with_pack(
+    cfg: &LlmConfig,
+    raw_text: &str,
+    style: &str,
+    app_exe: Option<&str>,
+    vocab_terms: &[String],
+    matched_pack: Option<(&str, &str)>,
 ) -> Result<String, String> {
     let effective_style = if style == "auto" || style.is_empty() {
         classify_app_scene(app_exe).0
@@ -165,6 +177,13 @@ pub fn polish_dictation(
         "formal" => "整理为清晰、得体的书面表达，长内容按逻辑自然分段。",
         "prompt" => "面向编程或 AI 对话场景：准确保留英文大小写、代码标识符与技术术语；若包含多个要求或步骤，整理为简洁的编号或条目列表。",
         _ => "忠实原意，输出干净、自然、可直接发送的文字。",
+    };
+    let pack_block = match matched_pack {
+        Some((name, prompt)) if !prompt.trim().is_empty() => format!(
+            "\n当前应用已绑定专属风格「{name}」（优先级高于默认风格）：{}",
+            prompt.trim()
+        ),
+        _ => String::new(),
     };
     let custom = cfg.custom_prompt.trim();
     let custom_block = if custom.is_empty() {
@@ -180,9 +199,49 @@ pub fn polish_dictation(
          2. 识别中途改口（如「明天三点，不对四点」只保留「明天4点」）。\n\
          3. 合理补全标点与阿拉伯数字（时间/金额/数量），修正明显同音错字。\n\
          4. 严禁回答、解释、扩写或添加任何前后缀说明，只输出整理后的最终文本。\n\
-         风格要求：{style_rule}{vocab_block}{custom_block}"
+         风格要求：{style_rule}{pack_block}{vocab_block}{custom_block}"
     );
     call_chat_completion(cfg, "polish", &system, raw_text, 0.2, 10_000)
+}
+
+/// 3b. 静音选区文字 AI 快捷指令（`Alt + Q` 触发：内置 5 种常用动作或任意自定义风格包）
+pub fn run_text_ai_action(
+    cfg: &LlmConfig,
+    selected_text: &str,
+    action_key: &str,
+    custom_instruction: Option<&str>,
+    vocab_terms: &[String],
+) -> Result<String, String> {
+    let instruction = if let Some(inst) = custom_instruction.filter(|s| !s.trim().is_empty()) {
+        inst.trim().to_string()
+    } else {
+        match action_key {
+            "polish" => "润色这段文字：修正错别字与语病，让表达更流畅自然，忠实保留原意与格式。".into(),
+            "concise" => "精简这段文字：删除冗余修饰与重复信息，压缩成清晰紧凑、信息不丢的核心表达。".into(),
+            "formal" => "改写为正式得体的书面或商务沟通语气，逻辑清楚、礼貌专业。".into(),
+            "translate" => {
+                if is_mostly_chinese(selected_text) {
+                    "将这段中文自然地道地翻译为英文，保留专有名词与原有结构。".into()
+                } else {
+                    "将这段英文自然准确地翻译为简体中文，保留专有名词与原有结构。".into()
+                }
+            }
+            "bullets" => "提炼这段文字的关键要点，整理为简洁清晰的条目列表（使用 - 开头）。".into(),
+            _ => "润色并优化这段文字，使其更清晰自然。".into(),
+        }
+    };
+    let vocab_block = format_vocab_hint(vocab_terms);
+    let system = format!(
+        "你是桐家输入法的文字 AI 快捷处理助手。\n\
+         请严格按要求处理用户选中的文本，只输出最终可直接替换原文或复制的结果，不要输出解释、前缀引号或 Markdown 代码围栏。{vocab_block}\n\
+         处理要求：{instruction}"
+    );
+    let op = if action_key == "translate" {
+        "lookup"
+    } else {
+        "rewrite"
+    };
+    call_chat_completion(cfg, op, &system, selected_text, 0.22, 14_000)
 }
 
 /// 2. 语音翻译（先去口癖与改口，再直接输出地道目标语言）

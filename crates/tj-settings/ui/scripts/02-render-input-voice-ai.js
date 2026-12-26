@@ -1093,8 +1093,8 @@
 
               <div class="ai-config-footer">
                 <button type="button" class="ai-prompt-pill" id="btnOpenAiPromptSheet">
-                  <span>自定义提示词</span>
-                  <span class="ai-prompt-pill-meta">${customPromptSet ? '<span class="has-val">已设</span>' : ''}${chevRightSvg}</span>
+                  <span>提示词与风格包</span>
+                  <span class="ai-prompt-pill-meta">${(state.aiStyles && state.aiStyles.length > 0) ? `<span class="has-val">${state.aiStyles.length} 套</span>` : (customPromptSet ? '<span class="has-val">已设</span>' : '')}${chevRightSvg}</span>
                 </button>
                 <div class="ai-form-actions">
                   <button type="button" class="btn" id="btnTestVoiceAi" ${state.voiceLlmTesting ? 'disabled' : ''}>${state.voiceLlmTesting ? '测试中…' : '测试连接'}</button>
@@ -1177,6 +1177,13 @@
               <div class="row-title">选区语音改写</div>
               <div class="row-right">
                 <button class="switch ${selRewrite ? 'on' : ''}" data-toggle="voice_selection_rewrite" aria-label="选区语音改写"></button>
+              </div>
+            </div>
+
+            <div class="setting-row">
+              <div class="row-title">选区文字 AI 指令条</div>
+              <div class="row-right">
+                <span class="kbd-group" aria-hidden="true"><kbd>Alt</kbd><span class="kbd-plus">+</span><kbd>Q</kbd></span>
               </div>
             </div>
           </div>

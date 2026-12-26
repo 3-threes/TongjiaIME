@@ -158,6 +158,8 @@ const CF_UNICODETEXT: u32 = 13;
 const MAX_CLIPBOARD_HISTORY: usize = 60;
 const HOTKEY_INPUT_PANEL_ID: i32 = 101;
 const HOTKEY_CLIPBOARD_PANEL_ID: i32 = 102;
+const HOTKEY_AI_ACTION_ID: i32 = 103;
+const HOTKEY_VOICE_RETRY_ID: i32 = 104;
 const VERT_EXPAND_COLS: usize = 4;
 const TOOLS_MENU_COUNT: usize = 7;
 
@@ -5275,6 +5277,13 @@ fn main() -> Result<()> {
             &init_hk_prefs.panel_hotkey,
             &init_hk_prefs.clipboard_hotkey,
         );
+        // 静音选区文字 AI 快捷指令条（Alt+Q）与上次语音换引擎重转（Alt+R），完全独立于右 Alt
+        if let Ok(Some((mods, vk, _))) = parse_global_hotkey("Alt+Q") {
+            let _ = RegisterHotKey(hwnd, HOTKEY_AI_ACTION_ID, mods, vk);
+        }
+        if let Ok(Some((mods, vk, _))) = parse_global_hotkey("Alt+R") {
+            let _ = RegisterHotKey(hwnd, HOTKEY_VOICE_RETRY_ID, mods, vk);
+        }
         SetTimer(hwnd, TIMER_FG_TRACK_ID, FG_TRACK_INTERVAL_MS, None);
         if let Ok(mut tr) = core.fg_tracker.lock() {
             tr.poll_foreground();
