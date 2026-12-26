@@ -65,6 +65,7 @@ pub fn apply_vocab_replacements(text: &str, entries: &[VocabEntry]) -> String {
 }
 
 /// 根据前台进程名判断应用场景（返回 `(场景键, 中文风格说明)`）。
+/// 细分 5 类：编程与 AI 终端、即时聊天、邮件、Markdown 笔记文档、通用清晰。
 pub fn classify_app_scene(exe_name: Option<&str>) -> (&'static str, &'static str) {
     let lower = exe_name.unwrap_or("").to_ascii_lowercase();
     let stem = lower.strip_suffix(".exe").unwrap_or(&lower);
@@ -72,17 +73,22 @@ pub fn classify_app_scene(exe_name: Option<&str>) -> (&'static str, &'static str
         "code" | "code-insiders" | "cursor" | "windsurf" | "trae" | "idea64" | "pycharm64"
         | "clion64" | "rustrover64" | "goland64" | "webstorm64" | "devenv" | "zed"
         | "windowsterminal" | "wt" | "powershell" | "pwsh" | "cmd" | "alacritty" | "wezterm-gui" => {
-            ("prompt", "编程 / AI 指令（保留英文大小写与技术术语，多点需求自然分条）")
+            ("prompt", "编程 / AI 指令（保留英文大小写与代码标识，多点需求自动编号）")
         }
         "wechat" | "weixin" | "qq" | "tim" | "feishu" | "lark" | "dingtalk" | "wework"
         | "wxwork" | "slack" | "discord" | "telegram" => {
-            ("chat", "即时聊天（去除卡顿语气词与改口，保持自然口语，不要过度书面化）")
+            ("chat", "即时聊天（去口癖改口、自然口语、禁 Markdown 星号、短句不强加句号）")
         }
-        "outlook" | "olk" | "foxmail" | "thunderbird" | "winword" | "wps" | "notion"
-        | "obsidian" | "typora" | "onenote" | "excel" | "powerpnt" => {
-            ("formal", "文档 / 邮件（语言清晰正式、逻辑通顺、长内容合理分段）")
+        "outlook" | "olk" | "foxmail" | "thunderbird" | "hxmail" => {
+            ("email", "邮件（称呼换行、正文按逻辑分段、落款起行、禁用 Markdown 源码）")
         }
-        _ => ("clean", "通用清晰（去语气词、合并改口、补全标点，忠实原意不扩写）"),
+        "notion" | "obsidian" | "typora" | "logseq" => {
+            ("markdown", "笔记文档（自动分条与按主题归类，支持简洁 Markdown 列表）")
+        }
+        "winword" | "wps" | "onenote" | "excel" | "powerpnt" => {
+            ("formal", "文档办公（清晰得体、长内容自动分段与有序分条）")
+        }
+        _ => ("clean", "通用清晰（去语气词、合并改口、智能分段与分条）"),
     }
 }
 
@@ -173,10 +179,12 @@ pub fn polish_dictation_with_pack(
         style
     };
     let style_rule = match effective_style {
-        "chat" => "语气保持自然轻松的日常聊天风格，保留必要的口语感，不要过度书面或官腔，短句结尾不必强加句号。",
-        "formal" => "整理为清晰、得体的书面表达，长内容按逻辑自然分段。",
-        "prompt" => "面向编程或 AI 对话场景：准确保留英文大小写、代码标识符与技术术语；若包含多个要求或步骤，整理为简洁的编号或条目列表。",
-        _ => "忠实原意，输出干净、自然、可直接发送的文字。",
+        "chat" => "【即时聊天】保持自然轻松的口语感，不要过度书面或官腔；短句结尾不必强加句号；包含多事项时用紧凑单换行列表；严禁输出 **加粗**、### 标题等 Markdown 源码符号。",
+        "email" => "【邮件】语言礼貌清晰、结构规范；若有称呼，称呼后换行空行；正文超过 3 句或换话题时自动空行分段；结尾致谢/落款单独起行；严禁输出 Markdown 源码符号。",
+        "markdown" => "【笔记文档】结构清晰、可读性强；多事项自动排为标准 Markdown 列表（1. 或 - ）；若口述涵盖多个明显主题/分类，自动用简洁小标题或分组归类排版。",
+        "formal" => "【正式文档】整理为清晰、得体的书面表达；长内容按逻辑自然分段，多事项用 1. 2. 3. 编号列点；不输出多余 Markdown 星号。",
+        "prompt" => "【编程 / AI 对话】准确保留英文大小写、驼峰/蛇形代码标识符、路径与命令参数；若包含多个要求或步骤，自动整理为清晰的编号或条目列表。",
+        _ => "【通用清晰】忠实原意，输出干净自然、可直接发送的文字；多事项自动分条，多主题自然分段或分组，不输出多余 Markdown 星号。",
     };
     let pack_block = match matched_pack {
         Some((name, prompt)) if !prompt.trim().is_empty() => format!(
@@ -194,12 +202,15 @@ pub fn polish_dictation_with_pack(
     let vocab_block = format_vocab_hint(vocab_terms);
 
     let system = format!(
-        "你是桐家输入法的语音文字整理助手。请将用户的语音转写草稿整理为最终可直接上屏的文本：\n\
+        "你是桐家输入法的智能语音排版与文字整理助手。请将用户的语音转写草稿整理为最终可直接发送的成稿：\n\
          1. 删除口癖、语气词（如嗯、啊、那个、就是说）、无意义重复与卡顿。\n\
-         2. 识别中途改口（如「明天三点，不对四点」只保留「明天4点」）。\n\
-         3. 合理补全标点与阿拉伯数字（时间/金额/数量），修正明显同音错字。\n\
-         4. 严禁回答、解释、扩写或添加任何前后缀说明，只输出整理后的最终文本。\n\
-         风格要求：{style_rule}{pack_block}{vocab_block}{custom_block}"
+         2. 识别中途改口与自我纠正（如「明天三点，不对四点」只保留「明天 4:00」）。\n\
+         3. 自动智能排版：\n\
+            - 若包含多个步骤、要点或清单（如第一/第二、首先/其次、并列事项），引导句加冒号换行并排为清晰列表（1. / 2. / 3. 或 - ）。\n\
+            - 若内容较长（超过 3 句）或包含多个明确主题/分类，按主题逻辑自动分段或简洁分组归类，不糊成一整段。\n\
+            - 规范标点、时间（如 3:30）、百分比（如 15%）、金额与中英文混排留白，修正明显同音错字。\n\
+         4. 忠实保留原意，严禁回答、解释、扩写或捏造原话没有的内容，只输出最终文本。\n\
+         场景与格式要求：{style_rule}{pack_block}{vocab_block}{custom_block}"
     );
     call_chat_completion(cfg, "polish", &system, raw_text, 0.2, 10_000)
 }
@@ -226,7 +237,7 @@ pub fn run_text_ai_action(
                     "将这段英文自然准确地翻译为简体中文，保留专有名词与原有结构。".into()
                 }
             }
-            "bullets" => "提炼这段文字的关键要点，整理为简洁清晰的条目列表（使用 - 开头）。".into(),
+            "bullets" => "提炼这段文字的关键要点并整理为清晰的条目列表（- 开头）；若原文涵盖多个不同主题或类别，请先按主题简洁分组归类再列点。".into(),
             _ => "润色并优化这段文字，使其更清晰自然。".into(),
         }
     };
@@ -552,6 +563,8 @@ mod tests {
     fn classifies_app_scenes_accurately() {
         assert_eq!(classify_app_scene(Some("Cursor.exe")).0, "prompt");
         assert_eq!(classify_app_scene(Some("WeChat.exe")).0, "chat");
+        assert_eq!(classify_app_scene(Some("OUTLOOK.EXE")).0, "email");
+        assert_eq!(classify_app_scene(Some("Notion.exe")).0, "markdown");
         assert_eq!(classify_app_scene(Some("WINWORD.EXE")).0, "formal");
         assert_eq!(classify_app_scene(Some("notepad.exe")).0, "clean");
     }

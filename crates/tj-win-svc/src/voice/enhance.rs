@@ -200,13 +200,14 @@ pub fn is_likely_hallucination(text: &str, low_snr: bool) -> bool {
     false
 }
 
-/// 零延迟本地口述后处理：口述换行口令 + 可选中英文自动留白。
+/// 零延迟本地口述后处理：口述换行/分段口令 + 多序号自动分条 + 可选中英文自动留白。
 pub fn polish_local_fast(text: &str, auto_space: bool) -> String {
     let with_newlines = apply_voice_newline_commands(text);
+    let with_lists = apply_local_auto_list(&with_newlines);
     if auto_space {
-        apply_cjk_latin_spacing(&with_newlines)
+        apply_cjk_latin_spacing(&with_lists)
     } else {
-        with_newlines
+        with_lists
     }
 }
 
@@ -214,6 +215,33 @@ fn apply_voice_newline_commands(text: &str) -> String {
     let mut s = text.trim().to_string();
     if s.is_empty() {
         return s;
+    }
+    for token in [
+        "，下一段，",
+        "。下一段。",
+        "。下一段，",
+        "，下一段。",
+        "下一段。",
+        "下一段，",
+        "下一段",
+        "，另起一段，",
+        "。另起一段。",
+        "。另起一段，",
+        "，另起一段。",
+        "另起一段。",
+        "另起一段，",
+        "另起一段",
+        "，空一行，",
+        "。空一行。",
+        "。空一行，",
+        "，空一行。",
+        "空一行。",
+        "空一行，",
+        "空一行",
+    ] {
+        if s.contains(token) {
+            s = s.replace(token, "\n\n");
+        }
     }
     for token in [
         "，另起一行，",
@@ -234,11 +262,135 @@ fn apply_voice_newline_commands(text: &str) -> String {
             s = s.replace(token, "\n");
         }
     }
-    // 清理换行前后的多余空格
-    s.split('\n')
-        .map(str::trim)
-        .collect::<Vec<_>>()
-        .join("\n")
+    let mut out_lines: Vec<&str> = Vec::new();
+    let mut prev_empty = false;
+    for line in s.split('\n') {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            if !out_lines.is_empty() && !prev_empty {
+                out_lines.push("");
+                prev_empty = true;
+            }
+        } else {
+            out_lines.push(trimmed);
+            prev_empty = false;
+        }
+    }
+    while out_lines.last().is_some_and(|l| l.is_empty()) {
+        out_lines.pop();
+    }
+    out_lines.join("\n")
+}
+
+/// 纯本地零延迟有序分条：
+/// 仅当同一段落中按序出现 >= 2 个明确分条引导词（第一/第二...、首先/其次/最后、一是/二是...）时，
+/// 自动将引导语与各条目排成 `1. ...\n2. ...`，单个出现绝不误拆。
+fn apply_local_auto_list(text: &str) -> String {
+    if text.contains('\n') || text.chars().count() < 10 {
+        return text.to_string();
+    }
+    let groups: &[&[&[&str]]] = &[
+        &[
+            &["第一点", "第一个", "第一步", "第一条", "第一"],
+            &["第二点", "第二个", "第二步", "第二条", "第二"],
+            &["第三点", "第三个", "第三步", "第三条", "第三"],
+            &["第四点", "第四个", "第四步", "第四条", "第四"],
+            &["第五点", "第五个", "第五步", "第五条", "第五"],
+        ],
+        &[&["首先"], &["其次"], &["再次", "第三", "然后"], &["最后"]],
+        &[&["一是"], &["二是"], &["三是"], &["四是"], &["五是"]],
+    ];
+    for pattern in groups {
+        if let Some(formatted) = try_split_ordered_group(text, pattern) {
+            return formatted;
+        }
+    }
+    text.to_string()
+}
+
+fn is_list_boundary_before(prefix: &str) -> bool {
+    let trimmed = prefix.trim_end();
+    if trimmed.is_empty() {
+        return true;
+    }
+    matches!(
+        trimmed.chars().last(),
+        Some('，' | '。' | '；' | '：' | '！' | '？' | ',' | '.' | ';' | ':' | '!' | '?')
+    )
+}
+
+fn try_split_ordered_group(text: &str, slots: &[&[&str]]) -> Option<String> {
+    let mut hits: Vec<(usize, usize)> = Vec::new();
+    let mut cursor = 0usize;
+
+    for (slot_idx, variants) in slots.iter().enumerate() {
+        let mut found: Option<(usize, usize)> = None;
+        for &tok in *variants {
+            let mut search_from = cursor;
+            while let Some(rel) = text[search_from..].find(tok) {
+                let abs = search_from + rel;
+                let end = abs + tok.len();
+                let before = &text[..abs];
+                let after = &text[end..];
+                let ok_before = is_list_boundary_before(before);
+                let bad_after = tok == "第一"
+                    && matches!(
+                        after.chars().next(),
+                        Some('名' | '天' | '次' | '年' | '周' | '月' | '季' | '代' | '位' | '版' | '章')
+                    );
+                if ok_before && !bad_after {
+                    found = Some((abs, end));
+                    break;
+                }
+                search_from = end;
+            }
+            if found.is_some() {
+                break;
+            }
+        }
+        if let Some((s, e)) = found {
+            hits.push((s, e));
+            cursor = e;
+        } else if slot_idx < 2 {
+            return None;
+        }
+    }
+
+    if hits.len() < 2 {
+        return None;
+    }
+
+    let mut lines: Vec<String> = Vec::with_capacity(hits.len() + 1);
+    let lead = text[..hits[0].0]
+        .trim()
+        .trim_end_matches(|c| matches!(c, '，' | '。' | '；' | ',' | '.' | ';'));
+    if !lead.is_empty() {
+        let lead_str = if lead.ends_with('：') || lead.ends_with(':') {
+            lead.to_string()
+        } else {
+            format!("{lead}：")
+        };
+        lines.push(lead_str);
+    }
+
+    for i in 0..hits.len() {
+        let body_start = hits[i].1;
+        let body_end = if i + 1 < hits.len() {
+            hits[i + 1].0
+        } else {
+            text.len()
+        };
+        let body = text[body_start..body_end]
+            .trim()
+            .trim_start_matches(|c| matches!(c, '，' | '、' | '：' | ',' | ':' | ' '))
+            .trim_end_matches(|c| matches!(c, '，' | '；' | ',' | ';'));
+        if body.is_empty() {
+            return None;
+        }
+        lines.push(format!("{}. {body}", i + 1));
+    }
+
+    Some(lines.join("\n"))
 }
 
 fn apply_cjk_latin_spacing(text: &str) -> String {
@@ -378,5 +530,27 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(prompt, "常用专有名词：桐家、Rust、SenseVoice");
+    }
+
+    #[test]
+    fn local_auto_list_and_paragraph_formatting_work_without_false_positives() {
+        let listed = polish_local_fast(
+            "今天有三件事，第一点检查日志，第二点修复缓存，第三点发布测试版。",
+            false,
+        );
+        assert_eq!(
+            listed,
+            "今天有三件事：\n1. 检查日志\n2. 修复缓存\n3. 发布测试版。"
+        );
+
+        let seq = polish_local_fast("首先打开设置，其次选择语音模型，最后点击下载。", false);
+        assert_eq!(seq, "1. 打开设置\n2. 选择语音模型\n3. 点击下载。");
+
+        let para = polish_local_fast("第一段内容。下一段，第二段内容。", false);
+        assert_eq!(para, "第一段内容\n\n第二段内容。");
+
+        // 单次出现「第一」或日常用语绝不可误拆
+        let safe = polish_local_fast("我今天第一天上班，拿了第一名。", false);
+        assert_eq!(safe, "我今天第一天上班，拿了第一名。");
     }
 }

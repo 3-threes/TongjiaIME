@@ -705,6 +705,7 @@
                 </div>
                 <div class="voice-hist-acts">
                   ${it.can_retry ? `<button type="button" class="voice-mini-btn" data-vh-retry="${it.id}">换引擎重转</button>` : ''}
+                  ${it.raw_text && it.raw_text !== it.final_text ? `<button type="button" class="voice-mini-btn" data-vh-raw="${it.id}">复制原稿</button>` : ''}
                   <button type="button" class="voice-mini-btn" data-vh-copy="${it.id}">复制</button>
                   <button type="button" class="voice-mini-btn danger" data-vh-del="${it.id}">删除</button>
                 </div>
@@ -761,6 +762,14 @@
           if (!it) return;
           const res = await rpc('voice_history_copy', { text: it.final_text || '' });
           if (res && res.ok) showToast('已复制');
+        };
+      });
+      box.querySelectorAll('[data-vh-raw]').forEach(btn => {
+        btn.onclick = async () => {
+          const it = items.find(x => String(x.id) === String(btn.dataset.vhRaw));
+          if (!it || !it.raw_text) return;
+          const res = await rpc('voice_history_copy', { text: it.raw_text });
+          if (res && res.ok) showToast('已复制未润色原稿');
         };
       });
       box.querySelectorAll('[data-vh-del]').forEach(btn => {
