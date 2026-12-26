@@ -193,6 +193,113 @@
     box.classList.toggle('snippet-sheet', state.activeModal === 'snippet');
     box.classList.toggle('lex-sheet', state.activeModal === 'userwords' || state.activeModal === 'personal' || state.activeModal === 'blocked' || state.activeModal === 'voice_history' || state.activeModal === 'voice_vocab');
     box.classList.toggle('ai-compact-sheet', state.activeModal === 'ai_prompt' || state.activeModal === 'voice_models' || state.activeModal === 'onboarding');
+    box.classList.toggle('sp-map-sheet', state.activeModal === 'shuangpin_map');
+
+    if (state.activeModal === 'shuangpin_map') {
+      const SP_MAPS = {
+        xiaohe: {
+          name: '小鹤双拼',
+          initials: { u: 'sh', i: 'ch', v: 'zh' },
+          zero: '零声母：单字母双击 aa/ee/oo · 双字母直拼 ai/an/ao/ei/en/er/ou · 三字母首母+韵母键 ah/eg',
+          finals: { q:'iu', w:'ei', e:'e', r:'uan', t:'ue/ve', y:'un', u:'u', i:'i', o:'uo/o', p:'ie', a:'a', s:'iong/ong', d:'ai', f:'en', g:'eng', h:'ang', j:'an', k:'ing/uai', l:'iang/uang', z:'ou', x:'ia/ua', c:'ao', v:'ui/v', b:'in', n:'iao', m:'ian' }
+        },
+        xiaohe_yinxing: {
+          name: '小鹤音形',
+          initials: { u: 'sh', i: 'ch', v: 'zh' },
+          zero: '双拼键位同小鹤，后接 2 位鹤形辅助码可实现四码直出，也支持双拼整句连打',
+          finals: { q:'iu', w:'ei', e:'e', r:'uan', t:'ue/ve', y:'un', u:'u', i:'i', o:'uo/o', p:'ie', a:'a', s:'iong/ong', d:'ai', f:'en', g:'eng', h:'ang', j:'an', k:'ing/uai', l:'iang/uang', z:'ou', x:'ia/ua', c:'ao', v:'ui/v', b:'in', n:'iao', m:'ian' }
+        },
+        ziranma: {
+          name: '自然码',
+          initials: { u: 'sh', i: 'ch', v: 'zh' },
+          zero: '零声母：单字母双击 aa/ee/oo · 双字母直拼 ai/an/ao/ei/en/er/ou · 三字母 ah/eg',
+          finals: { q:'iu', w:'ia/ua', e:'e', r:'uan/er', t:'ue/ve', y:'ing/uai', u:'u', i:'i', o:'uo/o', p:'un', a:'a', s:'iong/ong', d:'iang/uang', f:'en', g:'eng', h:'ang', j:'an', k:'ao', l:'ai', z:'ei', x:'ie', c:'iao', v:'ui/v', b:'ou', n:'in', m:'ian' }
+        },
+        microsoft: {
+          name: '微软双拼',
+          initials: { u: 'sh', i: 'ch', v: 'zh' },
+          zero: '零声母：统一用 O 引导（如 oa=a, ol=ai, oj=an, oh=ang, oe=e, oz=ei, or=er）；分号 ; = ing',
+          hasSemi: true,
+          finals: { q:'iu', w:'ia/ua', e:'e', r:'uan/er', t:'ue/ve', y:'uai/v', u:'u', i:'i', o:'uo/o', p:'un', a:'a', s:'iong/ong', d:'iang/uang', f:'en', g:'eng', h:'ang', j:'an', k:'ao', l:'ai', ';':'ing', z:'ei', x:'ie', c:'iao', v:'ui/ve', b:'ou', n:'in', m:'ian' }
+        },
+        shoudao: {
+          name: '首道双拼',
+          initials: { v: 'zh', i: 'ch', e: 'sh' },
+          zero: '零声母：支持 o / u 引导（如 oa/ua=a, ol/ul=ai, ok/uk=an）及标准 a/o 直拼',
+          finals: { q:'iu', w:'ia/ua', e:'e', r:'ie', t:'uan', y:'en', u:'u', i:'i', o:'uo/o', p:'iao', a:'a', s:'ou', d:'ao', f:'eng', g:'ing/uai', h:'iong/ong', j:'ang', k:'an', l:'ai', z:'un', x:'iang/uang', c:'in', v:'ui/v', b:'ue/ve', n:'ian', m:'ei' }
+        },
+        zhineng_abc: {
+          name: '智能ABC',
+          initials: { a: 'zh', e: 'ch', v: 'sh' },
+          zero: '零声母：固定用 O 引导（如 oa=a, ol=ai, oj=an, oh=ang, oq=ei, of=en, og=eng）',
+          finals: { q:'ei', w:'ian', e:'e', r:'iu/er', t:'iang/uang', y:'ing', u:'u', i:'i', o:'uo/o', p:'uan', a:'a', s:'iong/ong', d:'ia/ua', f:'en', g:'eng', h:'ang', j:'an', k:'ao', l:'ai', z:'iao', x:'ie', c:'in/uai', v:'v/ve/ui', b:'ou', n:'un', m:'ui/ue' }
+        },
+        pinyin_jiajia: {
+          name: '拼音加加',
+          initials: { v: 'zh', u: 'ch', i: 'sh' },
+          zero: '零声母：韵母首字母 + 韵母键（aa/as/af/ag/ad/ee/ew/er/et/eq/oo/op，亦兼容直拼）',
+          finals: { q:'ing/er/iu', w:'ei', e:'e', r:'en', t:'eng', y:'iong/ong', u:'u', i:'i', o:'uo/o', p:'ou', a:'a', s:'ai', d:'ao', f:'an', g:'ang', h:'iang/uang', j:'ian', k:'iao', l:'in', z:'un', x:'uai/ue', c:'uan', v:'ui/v', b:'ia/ua', n:'iu', m:'ie' }
+        }
+      };
+      const curKey = SP_MAPS[state.spMapScheme] ? state.spMapScheme : 'xiaohe';
+      const spec = SP_MAPS[curKey];
+      const rows = [
+        ['q','w','e','r','t','y','u','i','o','p'],
+        spec.hasSemi ? ['a','s','d','f','g','h','j','k','l',';'] : ['a','s','d','f','g','h','j','k','l'],
+        ['z','x','c','v','b','n','m']
+      ];
+      const isCurrentActive = (p.shuangpin === curKey);
+      box.innerHTML = `
+        <div class="sp-map-wrap">
+          <div class="snippet-sheet-head" style="padding:0;border:none;">
+            <div class="snippet-sheet-title">双拼键位图</div>
+            <button class="snippet-sheet-close" id="btnSpMapClose" aria-label="关闭">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+            </button>
+          </div>
+          <div class="sp-map-tabs">
+            ${Object.keys(SP_MAPS).map(k => `<button type="button" class="btn ${k === curKey ? 'btn-primary' : ''}" data-sp-map-tab="${k}" style="height:28px;padding:0 10px;font-size:12px;">${SP_MAPS[k].name}</button>`).join('')}
+          </div>
+          <div class="sp-kbd">
+            ${rows.map((row, rIdx) => `
+              <div class="sp-kbd-row r${rIdx}">
+                ${row.map(k => {
+                  const ini = spec.initials[k] || '';
+                  const fin = spec.finals[k] || '';
+                  return `<div class="sp-key ${ini ? 'has-ini' : ''}">
+                    <div class="sp-key-top"><span class="sp-key-ch">${k.toUpperCase()}</span>${ini ? `<span class="sp-key-ini">${ini}</span>` : ''}</div>
+                    <div class="sp-key-fin">${escapeHtml(fin)}</div>
+                  </div>`;
+                }).join('')}
+              </div>
+            `).join('')}
+          </div>
+          <div class="sp-map-zero">${escapeHtml(spec.zero)}</div>
+          <div class="sp-map-foot">
+            <span class="sp-map-legend"><i class="sp-dot-ini"></i> 声母 &nbsp;&nbsp;<i class="sp-dot-fin"></i> 韵母</span>
+            ${isCurrentActive
+              ? '<span class="count-tag accent">当前已启用</span>'
+              : `<button type="button" class="btn btn-primary" id="btnSpMapUse">设为当前方案</button>`}
+          </div>
+        </div>
+      `;
+      $('#btnSpMapClose').onclick = closeSheetModal;
+      box.querySelectorAll('[data-sp-map-tab]').forEach(btn => {
+        btn.onclick = () => {
+          state.spMapScheme = btn.dataset.spMapTab;
+          renderSheetModal();
+        };
+      });
+      const useBtn = $('#btnSpMapUse');
+      if (useBtn) {
+        useBtn.onclick = async () => {
+          state.lastShuangpin = curKey;
+          await savePrefs(pr => { pr.shuangpin = curKey; }, `已切换至${spec.name}`);
+          renderSheetModal();
+        };
+      }
+      return;
+    }
 
     if (state.activeModal === 'onboarding') {
       const step = Math.max(0, Math.min(2, Number(state.onboardingStep || 0)));

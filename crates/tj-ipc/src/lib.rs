@@ -306,6 +306,9 @@ pub struct IpcResponse {
     /// 免切换延迟转换触发键（0 = Shift + Space，1 = RightAlt）
     #[serde(default)]
     pub deferred_trigger_key: u8,
+    /// Shift 切换中英文模式（0 = 左右 Shift，1 = 仅左，2 = 仅右，3 = 关闭）
+    #[serde(default)]
+    pub shift_toggle_mode: u8,
     /// 原地替换校验期望文本（光标前必须与此文本严格一致才执行替换，防误删）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replace_expected: Option<String>,
@@ -343,6 +346,7 @@ impl Default for IpcResponse {
             game_mode_guard: true,
             deferred_mode: false,
             deferred_trigger_key: 0,
+            shift_toggle_mode: 0,
             replace_expected: None,
             replace_with: None,
             candidate_count: 0,

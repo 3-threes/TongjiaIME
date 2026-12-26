@@ -927,6 +927,7 @@ pub(crate) struct ServiceCore {
     game_mode_guard: AtomicBool,
     deferred_mode: AtomicBool,
     deferred_trigger_key: AtomicU8,
+    shift_toggle_mode: AtomicU8,
     page_size: AtomicUsize,
     prefs: RwLock<UserPrefs>,
     app_modes: Mutex<FxHashMap<String, bool>>,
@@ -957,6 +958,8 @@ impl ServiceCore {
         p.deferred_mode = self.deferred_mode.load(Ordering::Relaxed);
         p.deferred_trigger_key =
             DeferredTriggerKey::from_u8(self.deferred_trigger_key.load(Ordering::Relaxed));
+        p.shift_toggle_mode =
+            tj_core::ShiftToggleMode::from_u8(self.shift_toggle_mode.load(Ordering::Relaxed));
         p.page_size = self.page_size();
         p
     }
@@ -1016,6 +1019,9 @@ impl ServiceCore {
         cfg.slash_to_dunhao = p.slash_to_dunhao;
         cfg.auto_number_punct = p.auto_number_punct;
         cfg.corner_quotes = p.corner_quotes;
+        cfg.shift_commit_raw = p.shift_commit_raw;
+        cfg.enter_commits_candidate = p.enter_commits_candidate;
+        cfg.prefer_common_han = p.prefer_common_han;
         cfg.enable_en_gloss = p.enable_en_gloss;
         cfg.enable_emoji_hint = p.enable_emoji_hint;
         cfg.enable_kaomoji_hint = p.enable_kaomoji_hint;
@@ -1079,6 +1085,8 @@ impl ServiceCore {
             .store(next.deferred_mode, Ordering::Relaxed);
         self.deferred_trigger_key
             .store(next.deferred_trigger_key.as_u8(), Ordering::Relaxed);
+        self.shift_toggle_mode
+            .store(next.shift_toggle_mode.as_u8(), Ordering::Relaxed);
         self.page_size.store(next.page_size, Ordering::Relaxed);
         *self.prefs.write().unwrap() = next.clone();
         if let Some(vc) = VOICE_CTRL.get() {
@@ -5004,20 +5012,22 @@ fn build_response(snap: &SessionSnapshot, outcome: KeyOutcome) -> IpcResponse {
         KeyOutcome::Commit(t) => (OutcomeKind::Commit, Some(t)),
         KeyOutcome::PassThrough => (OutcomeKind::PassThrough, None),
     };
-    let (auto_pair, corner_q, game_guard, deferred_on, deferred_trig, psize) = GLOBAL_CORE
-        .get()
-        .map(|c| {
-            let p = c.snapshot_prefs();
-            (
-                c.auto_pair_punctuation.load(Ordering::Relaxed),
-                p.corner_quotes,
-                c.game_mode_guard.load(Ordering::Relaxed),
-                c.deferred_mode.load(Ordering::Relaxed),
-                c.deferred_trigger_key.load(Ordering::Relaxed),
-                c.page_size(),
-            )
-        })
-        .unwrap_or((true, false, true, false, 0, DEFAULT_PAGE_SIZE));
+    let (auto_pair, corner_q, game_guard, deferred_on, deferred_trig, shift_mode, psize) =
+        GLOBAL_CORE
+            .get()
+            .map(|c| {
+                let p = c.snapshot_prefs();
+                (
+                    c.auto_pair_punctuation.load(Ordering::Relaxed),
+                    p.corner_quotes,
+                    c.game_mode_guard.load(Ordering::Relaxed),
+                    c.deferred_mode.load(Ordering::Relaxed),
+                    c.deferred_trigger_key.load(Ordering::Relaxed),
+                    c.shift_toggle_mode.load(Ordering::Relaxed),
+                    c.page_size(),
+                )
+            })
+            .unwrap_or((true, false, true, false, 0, 0, DEFAULT_PAGE_SIZE));
     IpcResponse {
         kind,
         commit_text,
@@ -5032,6 +5042,7 @@ fn build_response(snap: &SessionSnapshot, outcome: KeyOutcome) -> IpcResponse {
         game_mode_guard: game_guard,
         deferred_mode: deferred_on,
         deferred_trigger_key: deferred_trig,
+        shift_toggle_mode: shift_mode,
         replace_expected: None,
         replace_with: None,
         candidate_count: snap.candidates.len(),
@@ -5201,6 +5212,7 @@ fn main() -> Result<()> {
         game_mode_guard: AtomicBool::new(init_prefs.game_mode_guard),
         deferred_mode: AtomicBool::new(init_prefs.deferred_mode),
         deferred_trigger_key: AtomicU8::new(init_prefs.deferred_trigger_key.as_u8()),
+        shift_toggle_mode: AtomicU8::new(init_prefs.shift_toggle_mode.as_u8()),
         page_size: AtomicUsize::new(init_prefs.page_size),
         prefs: RwLock::new(init_prefs),
         app_modes: Mutex::new(init_app_modes),

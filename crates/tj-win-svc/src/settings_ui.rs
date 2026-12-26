@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use tj_core::{DeferredTriggerKey, ShuangpinScheme, TypoLevel};
+use tj_core::{DeferredTriggerKey, ShiftToggleMode, ShuangpinScheme, TypoLevel};
 use tj_userdb::PersonalEntityKind;
 use windows_sys::Win32::Foundation::LPARAM;
 use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
@@ -432,6 +432,14 @@ struct PrefsDto {
     deferred_mode: bool,
     #[serde(default = "default_deferred_trigger_key")]
     deferred_trigger_key: String,
+    #[serde(default)]
+    shift_toggle_mode: String,
+    #[serde(default = "default_true_dto")]
+    shift_commit_raw: bool,
+    #[serde(default)]
+    enter_commits_candidate: bool,
+    #[serde(default)]
+    prefer_common_han: bool,
     enable_en_gloss: bool,
     #[serde(default = "default_true_dto")]
     enable_emoji_hint: bool,
@@ -572,6 +580,10 @@ impl From<&UserPrefs> for PrefsDto {
             game_mode_guard: p.game_mode_guard,
             deferred_mode: p.deferred_mode,
             deferred_trigger_key: p.deferred_trigger_key.as_key().to_string(),
+            shift_toggle_mode: p.shift_toggle_mode.as_key().to_string(),
+            shift_commit_raw: p.shift_commit_raw,
+            enter_commits_candidate: p.enter_commits_candidate,
+            prefer_common_han: p.prefer_common_han,
             enable_en_gloss: p.enable_en_gloss,
             enable_emoji_hint: p.enable_emoji_hint,
             enable_kaomoji_hint: p.enable_kaomoji_hint,
@@ -682,6 +694,10 @@ impl PrefsDto {
         p.game_mode_guard = self.game_mode_guard;
         p.deferred_mode = self.deferred_mode;
         p.deferred_trigger_key = DeferredTriggerKey::from_key(&self.deferred_trigger_key);
+        p.shift_toggle_mode = ShiftToggleMode::from_key(&self.shift_toggle_mode);
+        p.shift_commit_raw = self.shift_commit_raw;
+        p.enter_commits_candidate = self.enter_commits_candidate;
+        p.prefer_common_han = self.prefer_common_han;
         p.enable_en_gloss = self.enable_en_gloss;
         p.enable_emoji_hint = self.enable_emoji_hint;
         p.enable_kaomoji_hint = self.enable_kaomoji_hint;

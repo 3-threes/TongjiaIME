@@ -70,6 +70,8 @@ struct ThreadShiftHook {
     hook: Option<HHOOK>,
     notify_hwnd: isize,
     shift_down: bool,
+    down_is_right: bool,
+    shift_toggle_mode: u8,
     cancelled: bool,
     down_at: Option<Instant>,
 }
@@ -78,9 +80,34 @@ thread_local! {
     static THREAD_SHIFT_HOOK: RefCell<ThreadShiftHook> = RefCell::new(ThreadShiftHook::default());
 }
 
-fn note_shift_key_down(is_repeat: bool) {
+#[inline]
+fn is_right_shift_event(vk: u16, lparam: LPARAM) -> bool {
+    let sc = (((lparam.0 as usize) >> 16) & 0xFF) as u16;
+    vk == VK_RSHIFT.0 || sc == 0x36
+}
+
+#[inline]
+fn shift_mode_allows(mode: u8, is_right: bool) -> bool {
+    match mode {
+        1 => !is_right, // 仅左 Shift
+        2 => is_right,  // 仅右 Shift
+        3 => false,     // 关闭 Shift 切换
+        _ => true,      // 左右 Shift 均可
+    }
+}
+
+fn set_thread_shift_toggle_mode(mode: u8) {
+    THREAD_SHIFT_HOOK.with(|cell| {
+        cell.borrow_mut().shift_toggle_mode = mode;
+    });
+}
+
+fn note_shift_key_down(is_repeat: bool, is_right: bool) {
     THREAD_SHIFT_HOOK.with(|cell| {
         let mut h = cell.borrow_mut();
+        if !shift_mode_allows(h.shift_toggle_mode, is_right) {
+            return;
+        }
         if !is_repeat && !h.shift_down {
             if [VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN].iter().any(|vk| is_key_down(vk.0)) {
                 return;
@@ -92,6 +119,7 @@ fn note_shift_key_down(is_repeat: bool) {
                 let _ = GetAsyncKeyState(VK_MBUTTON.0 as i32);
             }
             h.shift_down = true;
+            h.down_is_right = is_right;
             h.cancelled = false;
             h.down_at = Some(Instant::now());
         }
@@ -113,6 +141,7 @@ fn try_fire_shift_tap(fallback_hwnd: isize) {
         let mut h = cell.borrow_mut();
         let valid = h.shift_down
             && !h.cancelled
+            && shift_mode_allows(h.shift_toggle_mode, h.down_is_right)
             && h.down_at
                 .is_some_and(|t| t.elapsed().as_millis() <= 400);
         h.shift_down = false;
@@ -164,7 +193,7 @@ unsafe extern "system" fn thread_keyboard_hook_proc(
                 if is_up {
                     try_fire_shift_tap(0);
                 } else {
-                    note_shift_key_down(was_down);
+                    note_shift_key_down(was_down, is_right_shift_event(vk, lparam));
                 }
             } else if !is_up {
                 cancel_shift_alone();
@@ -372,6 +401,7 @@ impl InnerState {
         }
         self.deferred_mode = resp.deferred_mode;
         self.deferred_trigger_key = resp.deferred_trigger_key;
+        set_thread_shift_toggle_mode(resp.shift_toggle_mode);
     }
 }
 
@@ -1977,7 +2007,7 @@ impl TongjiaTextService_Impl {
                 return Ok(BOOL(0));
             }
             let was_down = ((lparam.0 as usize) & (1usize << 30)) != 0;
-            note_shift_key_down(was_down);
+            note_shift_key_down(was_down, is_right_shift_event(vk, lparam));
             return Ok(BOOL(0));
         }
         cancel_shift_alone();
@@ -3403,5 +3433,17 @@ mod bare_learning_tests {
         // 成功连上后立即重置
         g.reset();
         assert!(g.allow_spawn(t0 + std::time::Duration::from_secs(41)));
+    }
+
+    #[test]
+    fn shift_mode_allows_respects_left_right_both_and_off() {
+        assert!(super::shift_mode_allows(0, false));
+        assert!(super::shift_mode_allows(0, true));
+        assert!(super::shift_mode_allows(1, false));
+        assert!(!super::shift_mode_allows(1, true));
+        assert!(!super::shift_mode_allows(2, false));
+        assert!(super::shift_mode_allows(2, true));
+        assert!(!super::shift_mode_allows(3, false));
+        assert!(!super::shift_mode_allows(3, true));
     }
 }

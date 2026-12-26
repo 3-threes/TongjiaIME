@@ -98,7 +98,8 @@
               <span class="radio-dot ${isSp ? 'checked' : ''}"></span>
               <span class="row-title">双拼与音形</span>
             </div>
-            <div class="row-right">
+            <div class="row-right" style="gap:8px;">
+              <button class="btn" id="btnOpenShuangpinMap" type="button" style="height:28px;padding:0 10px;font-size:12px;">键位图</button>
               <div class="dropdown-wrap" data-scheme-drop="sp">
                 <button class="select-trigger" data-scheme-trigger="sp" type="button">
                   <span>${shuangpinName(curSpKey)}</span>
@@ -201,6 +202,13 @@
             <div class="row-title">中英混输候选</div>
             <div class="row-right">
               <button class="switch ${p.enable_mixed_english !== false ? 'on' : ''}" data-toggle="enable_mixed_english" aria-label="中英混输候选"></button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="row-title">优先常用汉字</div>
+            <div class="row-right">
+              <button class="switch ${p.prefer_common_han ? 'on' : ''}" data-toggle="prefer_common_han" aria-label="优先常用汉字"></button>
             </div>
           </div>
 

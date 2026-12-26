@@ -190,6 +190,7 @@ pub(super) fn test_core() -> Option<Arc<ServiceCore>> {
         game_mode_guard: AtomicBool::new(false),
         deferred_mode: AtomicBool::new(false),
         deferred_trigger_key: AtomicU8::new(0),
+        shift_toggle_mode: AtomicU8::new(0),
         page_size: AtomicUsize::new(DEFAULT_PAGE_SIZE),
         prefs: RwLock::default(),
         app_modes: Mutex::default(),

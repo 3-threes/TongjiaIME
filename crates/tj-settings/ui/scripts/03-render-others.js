@@ -965,6 +965,41 @@
       </div>
 
       <div class="section-group">
+        <div class="section-label"><span>按键习惯</span></div>
+        <div class="card">
+          <div class="setting-row">
+            <div class="row-title">Shift 切换中英文</div>
+            <div class="row-right">
+              <div class="segmented" role="radiogroup" aria-label="Shift 切换中英文">
+                <button type="button" class="seg-btn ${(!p.shift_toggle_mode || p.shift_toggle_mode === 'both') ? 'active' : ''}" data-shift-toggle-mode="both">左右</button>
+                <button type="button" class="seg-btn ${p.shift_toggle_mode === 'left' ? 'active' : ''}" data-shift-toggle-mode="left">仅左</button>
+                <button type="button" class="seg-btn ${p.shift_toggle_mode === 'right' ? 'active' : ''}" data-shift-toggle-mode="right">仅右</button>
+                <button type="button" class="seg-btn ${p.shift_toggle_mode === 'off' ? 'active' : ''}" data-shift-toggle-mode="off">关闭</button>
+              </div>
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="row-title">Shift 切英文时</div>
+            <div class="row-right">
+              <div class="segmented" role="radiogroup" aria-label="Shift 切英文时未上屏拼音处理">
+                <button type="button" class="seg-btn ${p.shift_commit_raw !== false ? 'active' : ''}" data-shift-commit-raw="1">上屏拼音</button>
+                <button type="button" class="seg-btn ${p.shift_commit_raw === false ? 'active' : ''}" data-shift-commit-raw="0">清空拼音</button>
+              </div>
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="row-title">组词时按回车</div>
+            <div class="row-right">
+              <div class="segmented" role="radiogroup" aria-label="组词时按回车行为">
+                <button type="button" class="seg-btn ${!p.enter_commits_candidate ? 'active' : ''}" data-enter-commits="0">上屏字母</button>
+                <button type="button" class="seg-btn ${p.enter_commits_candidate ? 'active' : ''}" data-enter-commits="1">上屏首选</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="section-group">
         <div class="pagekey-head">
           <span>候选翻页快捷键</span>
           <span class="pagekey-cols"><span>上翻</span><span>下翻</span></span>
@@ -989,9 +1024,15 @@
         <div class="section-label"><span>常用快捷键</span></div>
         <div class="shortcut-grid">
           ${SHORTCUTS.map(sc => {
+            const effectiveKeys = sc.title === '中英切换'
+              ? (p.shift_toggle_mode === 'left' ? ['左 Shift']
+                : p.shift_toggle_mode === 'right' ? ['右 Shift']
+                : p.shift_toggle_mode === 'off' ? ['Ctrl', 'Space']
+                : sc.keys)
+              : (sc.deferred && p.deferred_trigger_key === 'right_alt' ? ['右 Alt'] : sc.keys);
             const keysHtml = sc.prefKey
               ? renderHotkeyKbd(resolveHotkeyStr(p, sc.prefKey, sc.fallback || ''))
-              : (sc.deferred && p.deferred_trigger_key === 'right_alt' ? ['右 Alt'] : sc.keys).map((k, idx) => `${idx > 0 ? '<span class="kbd-plus">+</span>' : ''}<kbd>${k}</kbd>`).join('');
+              : effectiveKeys.map((k, idx) => `${idx > 0 ? '<span class="kbd-plus">+</span>' : ''}<kbd>${k}</kbd>`).join('');
             return `
               <div class="shortcut-cell">
                 <span class="shortcut-name">${sc.title}</span>

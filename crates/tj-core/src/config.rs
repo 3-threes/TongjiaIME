@@ -307,6 +307,58 @@ impl DeferredTriggerKey {
 }
 
 /// 强类型引擎配置 —— 零隐藏环境变量，所有行为均可序列化、可哈希、可复现
+/// Shift 单击切换中英文模式（支持按左右键细控或完全关闭，避免游戏/设计软件误触）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum ShiftToggleMode {
+    /// 左右 Shift 均可切换（默认）
+    #[default]
+    Both,
+    /// 仅左 Shift 切换
+    Left,
+    /// 仅右 Shift 切换
+    Right,
+    /// 关闭 Shift 切换（仅使用 Ctrl + 空格）
+    Off,
+}
+
+impl ShiftToggleMode {
+    pub fn as_key(self) -> &'static str {
+        match self {
+            Self::Both => "both",
+            Self::Left => "left",
+            Self::Right => "right",
+            Self::Off => "off",
+        }
+    }
+
+    pub fn from_key(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "left" | "lshift" | "1" => Self::Left,
+            "right" | "rshift" | "2" => Self::Right,
+            "off" | "none" | "disabled" | "3" => Self::Off,
+            _ => Self::Both,
+        }
+    }
+
+    pub fn as_u8(self) -> u8 {
+        match self {
+            Self::Both => 0,
+            Self::Left => 1,
+            Self::Right => 2,
+            Self::Off => 3,
+        }
+    }
+
+    pub fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::Left,
+            2 => Self::Right,
+            3 => Self::Off,
+            _ => Self::Both,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EngineConfig {
     /// 模糊音设置（默认全关，与微信输入法一致）
@@ -376,6 +428,15 @@ pub struct EngineConfig {
     /// 非组词态按 Shift+大写字母时进入英文/中英混输组合态（默认关闭，保持大写直通不出候选窗）
     #[serde(default)]
     pub uppercase_enters_composition: bool,
+    /// 优先显示 8105 通用规范常用汉字（将纯冷僻单字沉至常用单字之后，仍可翻页找到）
+    #[serde(default)]
+    pub prefer_common_han: bool,
+    /// 组词时点按 Shift 切英文：true = 原样上屏字母（默认），false = 清空未上屏拼音
+    #[serde(default = "default_true")]
+    pub shift_commit_raw: bool,
+    /// 组词时按 Enter 键：false = 原样上屏字母（默认），true = 上屏当前高亮候选词
+    #[serde(default)]
+    pub enter_commits_candidate: bool,
     /// 启用本地离线神经候选重排（ONNX Runtime `data/neural/lm_step.ort`，缺失模型自动静默降级）
     #[serde(default = "default_true")]
     pub enable_neural_rerank: bool,
@@ -485,6 +546,9 @@ impl Default for EngineConfig {
             corner_quotes: false,
             enable_en_gloss: false,
             uppercase_enters_composition: false,
+            prefer_common_han: false,
+            shift_commit_raw: true,
+            enter_commits_candidate: false,
             enable_neural_rerank: true,
             disable_display_quality: false,
 

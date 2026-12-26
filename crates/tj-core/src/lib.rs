@@ -11,7 +11,8 @@ pub use common_han::{
     is_core_han,
 };
 pub use config::{
-    DeferredTriggerKey, EngineConfig, FuzzyConfig, ShuangpinScheme, TypoLevel, CELL_DICT_CATALOG,
+    DeferredTriggerKey, EngineConfig, FuzzyConfig, ShiftToggleMode, ShuangpinScheme, TypoLevel,
+    CELL_DICT_CATALOG,
 };
 pub use keyboard::{are_adjacent_keys, key_distance, key_substitution_extra_cost, qwerty_neighbors};
 pub use syllable::{SyllableId, SyllableTable, SYLLABLES};

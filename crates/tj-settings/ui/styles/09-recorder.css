@@ -458,3 +458,102 @@
     justify-content: space-between;
     padding-top: 4px;
   }
+
+  /* ================= 双拼键位图速查弹窗 ================= */
+  .sheet-box.sp-map-sheet {
+    width: 680px;
+    max-width: calc(100vw - 36px);
+  }
+  .sp-map-wrap {
+    padding: 18px 20px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .sp-map-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .sp-kbd {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 12px 10px;
+    border-radius: 12px;
+    background: var(--bg-card-subtle);
+    border: 1px solid var(--border-divider);
+  }
+  .sp-kbd-row {
+    display: flex;
+    justify-content: center;
+    gap: 5px;
+  }
+  .sp-kbd-row.r1 { padding-left: 12px; }
+  .sp-kbd-row.r2 { padding-left: 28px; }
+  .sp-key {
+    width: 58px;
+    min-height: 50px;
+    padding: 5px 6px;
+    border-radius: 9px;
+    background: var(--bg-card);
+    border: 1px solid var(--border-control);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 3px;
+  }
+  .sp-key.has-ini {
+    border-color: rgba(112, 78, 232, 0.36);
+  }
+  .sp-key-top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 2px;
+  }
+  .sp-key-ch {
+    font-family: var(--font-mono);
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text-primary);
+  }
+  .sp-key-ini {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--accent);
+  }
+  .sp-key-fin {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    line-height: 1.25;
+    color: var(--text-secondary);
+    word-break: break-word;
+  }
+  .sp-map-zero {
+    font-size: 12px;
+    color: var(--text-muted);
+    line-height: 1.5;
+  }
+  .sp-map-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-top: 2px;
+  }
+  .sp-map-legend {
+    display: inline-flex;
+    align-items: center;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+  .sp-dot-ini, .sp-dot-fin {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    margin-right: 4px;
+  }
+  .sp-dot-ini { background: var(--accent); }
+  .sp-dot-fin { background: var(--text-secondary); }

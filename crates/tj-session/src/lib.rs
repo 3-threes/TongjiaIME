@@ -1396,12 +1396,15 @@ impl InputSession {
         KeyOutcome::PassThrough
     }
 
-    /// 回车键：原样字母直出（不带撇号），对标微信输入法 A11
+    /// 回车键：默认原样字母直出；开启 `enter_commits_candidate` 后上屏当前高亮候选词
     pub fn handle_enter(&mut self) -> KeyOutcome {
         if self.is_continuing() { return self.select_candidate(self.highlighted); }
         self.pair_commit_id = None;
         if !self.is_composing() {
             return KeyOutcome::PassThrough;
+        }
+        if self.config.enter_commits_candidate && !self.candidates.is_empty() {
+            return self.select_candidate(self.highlighted);
         }
         self.commit_raw_input()
     }
@@ -1468,12 +1471,15 @@ impl InputSession {
         KeyOutcome::Consumed
     }
 
-    /// Shift 单击：组合中 finalize 字母直出并切英文；非组合态切换中英模式
+    /// Shift 单击：非组合态切换中英；组合中按 `shift_commit_raw` 决定上屏原字母或清空组合并切英文
     pub fn handle_shift_tap(&mut self) -> KeyOutcome {
         self.pair_commit_id = None;
         self.chinese_mode = !self.chinese_mode;
         if self.is_composing() {
-            return self.commit_raw_input();
+            if self.config.shift_commit_raw {
+                return self.commit_raw_input();
+            }
+            self.clear_composition();
         }
         KeyOutcome::Consumed
     }
@@ -1866,6 +1872,9 @@ impl InputSession {
             }
         }
         self.candidates = self.query_once_cached(&self.raw_input.clone(), &effective_ctx);
+        if self.config.prefer_common_han {
+            prioritize_common_single_han(&mut self.candidates);
+        }
         self.highlighted = 0;
         self.rank_page(false);
     }
@@ -2581,6 +2590,39 @@ fn needs_pangu_gap(left: char, right: char) -> bool {
         || (left.is_ascii_alphanumeric() && is_cjk_han(right))
 }
 
+/// 优先显示 8105 通用规范常用汉字：仅在纯单字候选集合内部将冷僻异体字稳定后置，
+/// 保持词组顺序与用户置顶位不变，且绝不删除任何生僻字（翻页仍可找到）。
+fn prioritize_common_single_han(cands: &mut [Candidate]) {
+    let mut single_slots: Vec<usize> = Vec::new();
+    let mut common_single: Vec<Candidate> = Vec::new();
+    let mut rare_single: Vec<Candidate> = Vec::new();
+    for (idx, c) in cands.iter().enumerate() {
+        if c.flags.contains(WordFlags::PINNED) {
+            continue;
+        }
+        let mut chars = c.text.chars();
+        if let (Some(ch), None) = (chars.next(), chars.next()) {
+            if is_cjk_han(ch) {
+                single_slots.push(idx);
+                if tj_core::is_common_han(ch) {
+                    common_single.push(c.clone());
+                } else {
+                    rare_single.push(c.clone());
+                }
+            }
+        }
+    }
+    if common_single.is_empty() || rare_single.is_empty() {
+        return;
+    }
+    let mut ordered = common_single.into_iter().chain(rare_single);
+    for slot in single_slots {
+        if let Some(next) = ordered.next() {
+            cands[slot] = next;
+        }
+    }
+}
+
 /// 盘古之白：在汉字与 ASCII 字母/数字边界自动补单个空格（保留 URL/小数/标点原样，支持跨次上屏衔接）
 pub fn apply_pangu_spacing(text: &str, prev_char: Option<char>) -> String {
     if text.is_empty() {
@@ -2598,4 +2640,42 @@ pub fn apply_pangu_spacing(text: &str, prev_char: Option<char>) -> String {
         prev = Some(ch);
     }
     out
+}
+
+#[cfg(test)]
+mod common_han_pref_tests {
+    use super::*;
+
+    fn mk_cand(text: &str, pinned: bool) -> Candidate {
+        Candidate {
+            text: text.to_string(),
+            start: 0,
+            end: 2,
+            steps: SmallVec::new(),
+            source: CandidateSource::UserDict,
+            flags: if pinned {
+                WordFlags::PINNED
+            } else {
+                WordFlags::COMMON
+            },
+            evidence: PathEvidence::default(),
+            comment: None,
+        }
+    }
+
+    #[test]
+    fn prioritize_common_single_han_demotes_rare_chars_without_dropping_or_moving_phrases() {
+        // 𠮷/𠀀/䶮 均不在 8105 常用规范汉字表中；「的」「地」在表中；词组与置顶单字位置不动
+        let mut cands = vec![
+            mk_cand("词语", false),
+            mk_cand("䶮", true),
+            mk_cand("䶮", false),
+            mk_cand("的", false),
+            mk_cand("𠮷", false),
+            mk_cand("地", false),
+        ];
+        prioritize_common_single_han(&mut cands);
+        let texts: Vec<&str> = cands.iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(texts, vec!["词语", "䶮", "的", "地", "䶮", "𠮷"]);
+    }
 }

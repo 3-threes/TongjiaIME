@@ -1549,6 +1549,37 @@
       checkUpdates.onclick = () => checkRelease(false);
       syncUpdateButton();
     }
+    const btnOpenShuangpinMap = $('#btnOpenShuangpinMap');
+    if (btnOpenShuangpinMap) {
+      btnOpenShuangpinMap.onclick = (e) => {
+        e.stopPropagation();
+        const cur = state.data.prefs.shuangpin || 'xiaohe';
+        state.spMapScheme = (cur === 'xiaohe_yinxing' || cur === 'xiaohe' || cur === 'ziranma' || cur === 'microsoft' || cur === 'shoudao' || cur === 'zhineng_abc' || cur === 'pinyin_jiajia')
+          ? cur
+          : (state.lastShuangpin || 'xiaohe');
+        state.activeModal = 'shuangpin_map';
+        renderSheetModal();
+      };
+    }
+    root.querySelectorAll('[data-shift-toggle-mode]').forEach(btn => {
+      btn.onclick = () => {
+        const mode = btn.dataset.shiftToggleMode || 'both';
+        const labels = { both: '左右 Shift', left: '仅左 Shift', right: '仅右 Shift', off: '已关闭 Shift 切换' };
+        savePrefs(p => { p.shift_toggle_mode = mode; }, `中英切换：${labels[mode] || '左右 Shift'}`);
+      };
+    });
+    root.querySelectorAll('[data-shift-commit-raw]').forEach(btn => {
+      btn.onclick = () => {
+        const commitRaw = btn.dataset.shiftCommitRaw !== '0';
+        savePrefs(p => { p.shift_commit_raw = commitRaw; }, commitRaw ? 'Shift 切英文时上屏原拼音' : 'Shift 切英文时清空未上屏拼音');
+      };
+    });
+    root.querySelectorAll('[data-enter-commits]').forEach(btn => {
+      btn.onclick = () => {
+        const commitsCand = btn.dataset.enterCommits === '1';
+        savePrefs(p => { p.enter_commits_candidate = commitsCand; }, commitsCand ? '组词回车将上屏首选中文' : '组词回车将上屏原字母');
+      };
+    });
     root.querySelectorAll('[data-update-channel]').forEach(btn => {
       btn.onclick = () => {
         const ch = btn.dataset.updateChannel === 'beta' ? 'beta' : 'stable';

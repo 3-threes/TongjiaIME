@@ -194,6 +194,9 @@ struct FfiConfigPatch {
     auto_space_cjk_latin: Option<bool>,
     auto_pair_punctuation: Option<bool>,
     enable_en_gloss: Option<bool>,
+    prefer_common_han: Option<bool>,
+    shift_commit_raw: Option<bool>,
+    enter_commits_candidate: Option<bool>,
     first_page_size: Option<usize>,
     fuzzy: Option<FuzzyConfig>,
 }
@@ -229,6 +232,15 @@ pub unsafe extern "C" fn tj_session_update_config_json(
     if let Some(g) = patch.enable_en_gloss {
         s.config.enable_en_gloss = g;
     }
+    if let Some(c) = patch.prefer_common_han {
+        s.config.prefer_common_han = c;
+    }
+    if let Some(sc) = patch.shift_commit_raw {
+        s.config.shift_commit_raw = sc;
+    }
+    if let Some(ec) = patch.enter_commits_candidate {
+        s.config.enter_commits_candidate = ec;
+    }
     if let Some(ps) = patch.first_page_size {
         s.config.first_page_size = ps.clamp(3, 12);
     }
@@ -236,6 +248,107 @@ pub unsafe extern "C" fn tj_session_update_config_json(
         s.config.fuzzy = f;
     }
     0
+}
+
+/// 注入光标前文上下文（对接 Android `getTextBeforeCursor` / iOS `documentContextBeforeInput`）
+#[no_mangle]
+pub unsafe extern "C" fn tj_session_set_context(
+    handle: *mut TjSessionHandle,
+    ctx_utf8: *const c_char,
+) -> c_int {
+    if handle.is_null() {
+        return -1;
+    }
+    let ctx = if ctx_utf8.is_null() {
+        ""
+    } else {
+        match CStr::from_ptr(ctx_utf8).to_str() {
+            Ok(s) => s,
+            Err(_) => return -1,
+        }
+    };
+    (*handle).session.set_context_before(ctx);
+    0
+}
+
+/// 切换输入框焦点时重置会话上下文与防误学状态（供移动端 `onStartInputView` / `textDidChange` 调用）
+#[no_mangle]
+pub unsafe extern "C" fn tj_session_reset_context(handle: *mut TjSessionHandle) -> c_int {
+    if handle.is_null() {
+        return -1;
+    }
+    (*handle).session.reset_input_context();
+    0
+}
+
+/// 移动端长按第 `index` 个候选一键置顶，并返回刷新后的候选快照 JSON
+#[no_mangle]
+pub unsafe extern "C" fn tj_session_pin_candidate_json(
+    handle: *mut TjSessionHandle,
+    index: c_int,
+) -> *mut c_char {
+    if handle.is_null() || index < 0 {
+        return std::ptr::null_mut();
+    }
+    let s = &mut (*handle).session;
+    let snap = s.snapshot();
+    if let Some(cand) = snap.candidates.get(index as usize) {
+        let key: String = snap
+            .raw_active_input
+            .chars()
+            .filter(|&c| c != '\'')
+            .collect();
+        if !key.is_empty() && !cand.text.is_empty() {
+            s.userdb_mut().pin_word(&key, &cand.text, 0);
+            s.refresh_candidates_in_place();
+        }
+    }
+    encode_outcome_json(s, KeyOutcome::Consumed)
+}
+
+/// 移动端长按第 `index` 个候选一键屏蔽，并返回刷新后的候选快照 JSON
+#[no_mangle]
+pub unsafe extern "C" fn tj_session_block_candidate_json(
+    handle: *mut TjSessionHandle,
+    index: c_int,
+) -> *mut c_char {
+    if handle.is_null() || index < 0 {
+        return std::ptr::null_mut();
+    }
+    let s = &mut (*handle).session;
+    let snap = s.snapshot();
+    if let Some(cand) = snap.candidates.get(index as usize) {
+        let key: String = snap
+            .raw_active_input
+            .chars()
+            .filter(|&c| c != '\'')
+            .collect();
+        if !key.is_empty() && !cand.text.is_empty() {
+            s.userdb_mut().block_word(&key, &cand.text);
+            s.refresh_candidates_in_place();
+        }
+    }
+    encode_outcome_json(s, KeyOutcome::Consumed)
+}
+
+/// 移动端长按第 `index` 个候选一键遗忘自造词，并返回刷新后的候选快照 JSON
+#[no_mangle]
+pub unsafe extern "C" fn tj_session_forget_candidate_json(
+    handle: *mut TjSessionHandle,
+    index: c_int,
+) -> *mut c_char {
+    if handle.is_null() || index < 0 {
+        return std::ptr::null_mut();
+    }
+    let s = &mut (*handle).session;
+    let snap = s.snapshot();
+    if let Some(cand) = snap.candidates.get(index as usize) {
+        if !cand.text.is_empty() {
+            let _ = s.userdb_mut().forget_word(&cand.text);
+            s.refresh_candidates_in_place();
+        }
+    }
+    encode_outcome_json(s, KeyOutcome::Consumed)
 }
 
 /// 上屏后智能联想：返回 JSON 字符串数组 `["大家","老板",...]`（传 NULL 或空串自动基于最近上屏词）

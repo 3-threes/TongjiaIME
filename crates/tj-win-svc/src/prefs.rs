@@ -75,6 +75,10 @@ pub(crate) struct UserPrefs {
     pub game_mode_guard: bool,
     pub deferred_mode: bool,
     pub deferred_trigger_key: DeferredTriggerKey,
+    pub shift_toggle_mode: tj_core::ShiftToggleMode,
+    pub shift_commit_raw: bool,
+    pub enter_commits_candidate: bool,
+    pub prefer_common_han: bool,
     pub enable_en_gloss: bool,
     pub enable_emoji_hint: bool,
     pub enable_kaomoji_hint: bool,
@@ -162,6 +166,10 @@ impl Default for UserPrefs {
             game_mode_guard: true,
             deferred_mode: false,
             deferred_trigger_key: DeferredTriggerKey::ShiftSpace,
+            shift_toggle_mode: tj_core::ShiftToggleMode::Both,
+            shift_commit_raw: true,
+            enter_commits_candidate: false,
+            prefer_common_han: false,
             enable_en_gloss: false,
             enable_emoji_hint: true,
             enable_kaomoji_hint: true,
@@ -273,6 +281,14 @@ pub(crate) fn load_prefs(path: &Path) -> UserPrefs {
                 prefs.deferred_mode = v.trim() == "true";
             } else if let Some(v) = line.strip_prefix("deferred_trigger_key=") {
                 prefs.deferred_trigger_key = DeferredTriggerKey::from_key(v);
+            } else if let Some(v) = line.strip_prefix("shift_toggle_mode=") {
+                prefs.shift_toggle_mode = tj_core::ShiftToggleMode::from_key(v);
+            } else if let Some(v) = line.strip_prefix("shift_commit_raw=") {
+                prefs.shift_commit_raw = v.trim() != "false";
+            } else if let Some(v) = line.strip_prefix("enter_commits_candidate=") {
+                prefs.enter_commits_candidate = v.trim() == "true";
+            } else if let Some(v) = line.strip_prefix("prefer_common_han=") {
+                prefs.prefer_common_han = v.trim() == "true";
             } else if let Some(v) = line.strip_prefix("enable_en_gloss=") {
                 prefs.enable_en_gloss = v.trim() == "true";
             } else if let Some(v) = line.strip_prefix("enable_emoji_hint=") {
@@ -569,6 +585,10 @@ pub(crate) fn try_save_prefs(path: &Path, p: &UserPrefs) -> std::io::Result<()> 
             "game_mode_guard={}\n",
             "deferred_mode={}\n",
             "deferred_trigger_key={}\n",
+            "shift_toggle_mode={}\n",
+            "shift_commit_raw={}\n",
+            "enter_commits_candidate={}\n",
+            "prefer_common_han={}\n",
             "enable_en_gloss={}\n",
             "enable_emoji_hint={}\n",
             "enable_kaomoji_hint={}\n",
@@ -667,6 +687,10 @@ pub(crate) fn try_save_prefs(path: &Path, p: &UserPrefs) -> std::io::Result<()> 
         b(p.game_mode_guard),
         b(p.deferred_mode),
         p.deferred_trigger_key.as_key(),
+        p.shift_toggle_mode.as_key(),
+        b(p.shift_commit_raw),
+        b(p.enter_commits_candidate),
+        b(p.prefer_common_han),
         b(p.enable_en_gloss),
         b(p.enable_emoji_hint),
         b(p.enable_kaomoji_hint),
