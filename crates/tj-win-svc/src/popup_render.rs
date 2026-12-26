@@ -4875,26 +4875,6 @@ pub(crate) unsafe extern "system" fn popup_wnd_proc(
                             vc.on_ai_action_hotkey(&ctx.core);
                         }
                     }
-                    HOTKEY_VOICE_RETRY_ID => {
-                        if let Some(vc) = VOICE_CTRL.get() {
-                            vc.on_retry_last_hotkey(&ctx.core);
-                        }
-                    }
-                    HOTKEY_RECORDER_TOGGLE_ID => {
-                        if let Some(vc) = VOICE_CTRL.get() {
-                            vc.recorder_toggle_hotkey(&ctx.core);
-                        }
-                    }
-                    HOTKEY_SUBTITLE_TOGGLE_ID => {
-                        if let Some(vc) = VOICE_CTRL.get() {
-                            vc.subtitle_toggle(&ctx.core);
-                        }
-                    }
-                    HOTKEY_QUICK_POLISH_ID => {
-                        if let Some(vc) = VOICE_CTRL.get() {
-                            vc.on_quick_polish_hotkey(&ctx.core);
-                        }
-                    }
                     _ => {}
                 }
             }
@@ -4947,7 +4927,6 @@ pub(crate) unsafe extern "system" fn popup_wnd_proc(
             let _ = UnregisterHotKey(hwnd, HOTKEY_INPUT_PANEL_ID);
             let _ = UnregisterHotKey(hwnd, HOTKEY_CLIPBOARD_PANEL_ID);
             let _ = UnregisterHotKey(hwnd, HOTKEY_AI_ACTION_ID);
-            let _ = UnregisterHotKey(hwnd, HOTKEY_VOICE_RETRY_ID);
             settings_ui::shutdown_input_panel();
             settings_ui::shutdown_clipboard_panel();
             if !ptr.is_null() {

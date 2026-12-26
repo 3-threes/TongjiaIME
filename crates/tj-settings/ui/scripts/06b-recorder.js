@@ -257,7 +257,6 @@
               <button type="button" class="seg-btn ${src === 'mic' ? 'active' : ''}" data-rec-source="mic">仅麦克风</button>
               <button type="button" class="seg-btn ${src === 'system' ? 'active' : ''}" data-rec-source="system">系统声音</button>
             </div>
-            <span class="kbd-group" aria-hidden="true"><kbd>Alt</kbd><span class="kbd-plus">+</span><kbd>N</kbd></span>
           </div>
           <div class="rec-hero-right">
             <input type="file" id="recImportInput" accept="audio/*,video/mp4,video/webm" style="display:none" />

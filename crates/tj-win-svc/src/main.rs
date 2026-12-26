@@ -159,10 +159,6 @@ const MAX_CLIPBOARD_HISTORY: usize = 60;
 const HOTKEY_INPUT_PANEL_ID: i32 = 101;
 const HOTKEY_CLIPBOARD_PANEL_ID: i32 = 102;
 const HOTKEY_AI_ACTION_ID: i32 = 103;
-const HOTKEY_VOICE_RETRY_ID: i32 = 104;
-const HOTKEY_RECORDER_TOGGLE_ID: i32 = 105;
-const HOTKEY_SUBTITLE_TOGGLE_ID: i32 = 106;
-const HOTKEY_QUICK_POLISH_ID: i32 = 107;
 const VERT_EXPAND_COLS: usize = 4;
 const TOOLS_MENU_COUNT: usize = 7;
 
@@ -4671,7 +4667,7 @@ impl ServiceCore {
                         "AI 录音笔"
                     }
                     .to_string(),
-                    shortcut: "Alt+N".to_string(),
+                    shortcut: String::new(),
                     icon: popup_menu::MenuIcon::Voice,
                     danger: false,
                     checked: VOICE_CTRL.get().is_some_and(|v| v.recorder_is_active()),
@@ -4685,7 +4681,7 @@ impl ServiceCore {
                         "实时双语字幕"
                     }
                     .to_string(),
-                    shortcut: "Alt+B".to_string(),
+                    shortcut: String::new(),
                     icon: popup_menu::MenuIcon::Panel,
                     danger: false,
                     checked: VOICE_CTRL.get().is_some_and(|v| v.subtitle_is_active()),
@@ -5320,21 +5316,9 @@ fn main() -> Result<()> {
             &init_hk_prefs.panel_hotkey,
             &init_hk_prefs.clipboard_hotkey,
         );
-        // 静音选区文字 AI 快捷指令条（Alt+Q）与上次语音换引擎重转（Alt+R），完全独立于右 Alt
+        // 唯一的静默选区文字 AI 总入口（Alt+Q：按 1 下出指令条，连按 2 下直接原地润色），完全独立于右 Alt
         if let Ok(Some((mods, vk, _))) = parse_global_hotkey("Alt+Q") {
             let _ = RegisterHotKey(hwnd, HOTKEY_AI_ACTION_ID, mods, vk);
-        }
-        if let Ok(Some((mods, vk, _))) = parse_global_hotkey("Alt+R") {
-            let _ = RegisterHotKey(hwnd, HOTKEY_VOICE_RETRY_ID, mods, vk);
-        }
-        if let Ok(Some((mods, vk, _))) = parse_global_hotkey("Alt+N") {
-            let _ = RegisterHotKey(hwnd, HOTKEY_RECORDER_TOGGLE_ID, mods, vk);
-        }
-        if let Ok(Some((mods, vk, _))) = parse_global_hotkey("Alt+B") {
-            let _ = RegisterHotKey(hwnd, HOTKEY_SUBTITLE_TOGGLE_ID, mods, vk);
-        }
-        if let Ok(Some((mods, vk, _))) = parse_global_hotkey("Alt+P") {
-            let _ = RegisterHotKey(hwnd, HOTKEY_QUICK_POLISH_ID, mods, vk);
         }
         SetTimer(hwnd, TIMER_FG_TRACK_ID, FG_TRACK_INTERVAL_MS, None);
         if let Ok(mut tr) = core.fg_tracker.lock() {

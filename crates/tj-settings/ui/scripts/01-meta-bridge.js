@@ -164,8 +164,7 @@
 
   const SHORTCUTS = [
     { title: '语音输入', keys: ['右 Alt'] },
-    { title: '选区文字 AI 指令条', keys: ['Alt', 'Q'] },
-    { title: '换引擎重转上次语音', keys: ['Alt', 'R'] },
+    { title: '选区文字 AI（连按两次原地润色）', keys: ['Alt', 'Q'] },
     { title: '中英切换', keys: ['Shift'] },
     { title: '游戏 / 全局切中英', keys: ['Ctrl', 'Space'] },
     { title: '延迟转换', deferred: true, keys: ['Shift', '空格'] },

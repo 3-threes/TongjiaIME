@@ -300,6 +300,9 @@ struct AiActionItem {
 struct AiActionCardState {
     source_text: String,
     target_hwnd: isize,
+    app_exe: Option<String>,
+    app_name: String,
+    opened_at: Instant,
     actions: Vec<AiActionItem>,
     active_action: Option<usize>,
     result_text: String,
@@ -816,147 +819,21 @@ impl VoiceController {
         }
     }
 
-    /// 全局热键 `Alt + R`：零碰右 Alt，自动换备选高精度引擎重转最近一次语音并上屏。
-    pub fn on_retry_last_hotkey(self: &Arc<Self>, core: &Arc<ServiceCore>) {
-        let prefs = core.snapshot_prefs();
-        let (accent, light, material) = resolve_theme_flags(&prefs);
-        let fg_hwnd = unsafe { GetForegroundWindow() as isize };
-        let (sid, anchor, suppressed) = inspect_foreground_tsf(core, fg_hwnd);
-        if suppressed {
-            return;
-        }
-        let has_clip = self
-            .recent_audio
-            .lock()
-            .ok()
-            .map(|mut q| {
-                Self::prune_recent_audio(&mut q);
-                !q.is_empty()
-            })
-            .unwrap_or(false);
-        if !has_clip {
-            overlay::show(OverlayShowReq {
-                kind: OverlayKind::Notice {
-                    text: "暂无可重转的近期录音".into(),
-                    sub: Some("仅在内存中保留最近 5 分钟内的录音".into()),
-                    tone: NoticeTone::Info,
-                    auto_hide_ms: 1600,
-                },
-                anchor,
-                accent,
-                light,
-                material,
-            });
-            return;
-        }
-
-        overlay::show(OverlayShowReq {
-            kind: OverlayKind::Recognizing {
-                badge: Some("换引擎重转中…".into()),
-            },
-            anchor,
-            accent,
-            light,
-            material: material.clone(),
-        });
-
-        let this = Arc::clone(self);
-        let core_c = Arc::clone(core);
-        let _ = thread::Builder::new()
-            .name("tj-voice-retry".into())
-            .spawn(move || match this.retranscribe_cached(&core_c, None, "auto") {
-                Ok((text, eng)) => {
-                    let ok = commit_voice_text(&core_c, sid, fg_hwnd, text.clone(), None);
-                    overlay::show(OverlayShowReq {
-                        kind: OverlayKind::Notice {
-                            text: if ok {
-                                format!("已用 {eng} 重转并上屏")
-                            } else {
-                                format!("已用 {eng} 重转并复制到剪贴板")
-                            },
-                            sub: Some(text.chars().take(36).collect()),
-                            tone: NoticeTone::Success,
-                            auto_hide_ms: 2000,
-                        },
-                        anchor,
-                        accent,
-                        light,
-                        material,
-                    });
-                    if !ok {
-                        unsafe {
-                            let _ = crate::write_clipboard_text_raw(&text);
-                        }
-                    }
-                }
-                Err(e) => {
-                    overlay::show(OverlayShowReq {
-                        kind: OverlayKind::Notice {
-                            text: "语音重转失败".into(),
-                            sub: Some(e),
-                            tone: NoticeTone::Warn,
-                            auto_hide_ms: 2400,
-                        },
-                        anchor,
-                        accent,
-                        light,
-                        material,
-                    });
-                }
-            });
-    }
-
-    /// 全局热键 `Alt + P`：不说话、不弹窗，选中文字一键静默润色并原地替换（自动适配当前应用风格与风格包）。
-    pub fn on_quick_polish_hotkey(self: &Arc<Self>, core: &Arc<ServiceCore>) {
-        let prefs = core.snapshot_prefs();
-        let (accent, light, material) = resolve_theme_flags(&prefs);
-        let fg_hwnd = unsafe { GetForegroundWindow() as isize };
-        let (_, anchor, suppressed) = inspect_foreground_tsf(core, fg_hwnd);
-        if suppressed {
-            return;
-        }
-        if !self.has_usable_llm(&prefs) {
-            overlay::show(OverlayShowReq {
-                kind: OverlayKind::Notice {
-                    text: "一键润色需先配置文字 AI 接口".into(),
-                    sub: Some("请在「设置 → AI → 文字 AI」配置 API 或本地 Ollama".into()),
-                    tone: NoticeTone::Warn,
-                    auto_hide_ms: 2800,
-                },
-                anchor,
-                accent,
-                light,
-                material,
-            });
-            return;
-        }
-        let app_exe = crate::foreground_process_exe();
-        let app_name = app_exe
-            .as_deref()
-            .map(crate::friendly_app_name)
-            .unwrap_or_default();
-
+    /// 静默直接润色已捕获的选中文字并原地替换（由 `Alt + Q` 连按第 2 下触发，不弹窗、零鼠标点击）。
+    fn run_quick_polish_captured(
+        self: &Arc<Self>,
+        core: &Arc<ServiceCore>,
+        selected: String,
+        fg_hwnd: isize,
+        anchor: OverlayAnchor,
+        app_exe: Option<String>,
+        app_name: String,
+    ) {
         let this = Arc::clone(self);
         let core_c = Arc::clone(core);
         let _ = thread::Builder::new()
             .name("tj-quick-polish".into())
             .spawn(move || {
-                thread::sleep(Duration::from_millis(55));
-                let Some(selected) = capture_selected_text_safely() else {
-                    overlay::show(OverlayShowReq {
-                        kind: OverlayKind::Notice {
-                            text: "请先选中要润色的文字".into(),
-                            sub: Some("选中文字（或 Ctrl+A）后按 Alt + P 即可直接原地润色".into()),
-                            tone: NoticeTone::Info,
-                            auto_hide_ms: 2000,
-                        },
-                        anchor,
-                        accent,
-                        light,
-                        material,
-                    });
-                    return;
-                };
                 let prefs_now = core_c.snapshot_prefs();
                 let (accent, light, material) = resolve_theme_flags(&prefs_now);
                 let matched_pack = this.styles.match_for_app(app_exe.as_deref());
@@ -1074,8 +951,32 @@ impl VoiceController {
             });
     }
 
-    /// 全局热键 `Alt + Q`：静音选区文字 AI 快捷指令条（无需开启语音，绝不触发右 Alt 录音）。
+    /// 全局热键 `Alt + Q`：唯一的静默文字 AI 入口（按 1 下弹出指令条；在指令条打开时再按 1 下直接原地润色替换）。
     pub fn on_ai_action_hotkey(self: &Arc<Self>, core: &Arc<ServiceCore>) {
+        // 连按第 2 下 Alt+Q：直接原地静默润色，无需动鼠标
+        let second_tap = self.ai_action_state.lock().ok().and_then(|mut g| {
+            let valid = g
+                .as_ref()
+                .is_some_and(|s| !s.loading && s.active_action.is_none() && s.opened_at.elapsed() <= Duration::from_secs(25));
+            if valid {
+                g.take()
+            } else {
+                None
+            }
+        });
+        if let Some(st) = second_tap {
+            hook::set_overlay_escape_active(false);
+            self.run_quick_polish_captured(
+                core,
+                st.source_text,
+                st.target_hwnd,
+                st.anchor,
+                st.app_exe,
+                st.app_name,
+            );
+            return;
+        }
+
         let prefs = core.snapshot_prefs();
         let (accent, light, material) = resolve_theme_flags(&prefs);
         let fg_hwnd = unsafe { GetForegroundWindow() as isize };
@@ -1098,6 +999,11 @@ impl VoiceController {
             });
             return;
         }
+        let app_exe = crate::foreground_process_exe();
+        let app_name = app_exe
+            .as_deref()
+            .map(crate::friendly_app_name)
+            .unwrap_or_default();
 
         let this = Arc::clone(self);
         let core_c = Arc::clone(core);
@@ -1109,7 +1015,7 @@ impl VoiceController {
                     overlay::show(OverlayShowReq {
                         kind: OverlayKind::Notice {
                             text: "请先选中要处理的文字".into(),
-                            sub: Some("选中任意文字后按 Alt + Q 即可一键润色、精简或翻译".into()),
+                            sub: Some("选中文字后按 Alt + Q（连按两次直接原地润色）".into()),
                             tone: NoticeTone::Info,
                             auto_hide_ms: 1800,
                         },
@@ -1139,9 +1045,12 @@ impl VoiceController {
                 let st = AiActionCardState {
                     source_text: selected,
                     target_hwnd: fg_hwnd,
+                    app_exe,
+                    app_name,
+                    opened_at: Instant::now(),
                     actions,
                     active_action: None,
-                    result_text: format!("已选中 {char_cnt} 字，点击上方指令开始处理（Esc 关闭）"),
+                    result_text: format!("已选中 {char_cnt} 字 · 再按 Alt + Q 直接原地润色"),
                     has_result: false,
                     loading: false,
                     copied: false,
@@ -3606,7 +3515,7 @@ impl VoiceController {
                     overlay::show(OverlayShowReq {
                         kind: OverlayKind::Notice {
                             text: format!("AI 录音笔已开始（{}）", st.title),
-                            sub: Some("双路收音（我 + 对方）· 再按 Alt+N 结束并保存".into()),
+                            sub: Some("双路收音（我 + 对方）· 从托盘或设置页「AI → 录音笔」随时结束".into()),
                             tone: NoticeTone::Success,
                             auto_hide_ms: 2800,
                         },
