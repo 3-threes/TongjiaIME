@@ -1876,12 +1876,10 @@
     border-color: var(--accent);
     background: var(--accent-soft);
     color: var(--accent-text);
-    box-shadow: 0 0 0 3px var(--accent-ring);
   }
 
   .hotkey-recorder.has-error {
     border-color: var(--danger);
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger) 18%, transparent);
   }
 
   .hotkey-recorder.is-empty {
@@ -2310,7 +2308,6 @@
   :root[data-theme="dark"] .panel-mini-search { background: rgba(18, 20, 28, 0.72); }
   .panel-mini-search.is-focus {
     border-color: var(--accent);
-    box-shadow: 0 0 0 2.5px var(--accent-ring);
   }
   .panel-mini-search-ico {
     width: 10px;
@@ -3222,7 +3219,7 @@
     transition: box-shadow 140ms ease;
   }
   .lex-input-shell:focus-within {
-    box-shadow: 0 0 0 1px var(--accent), 0 0 0 3px var(--accent-ring);
+    box-shadow: 0 0 0 1px var(--accent);
   }
   .lex-input-ico {
     width: 14px;
@@ -5987,7 +5984,7 @@
   }
   .voice-input:focus {
     border-color: var(--accent-ctrl);
-    box-shadow: 0 0 0 3px var(--accent-ring);
+    box-shadow: none;
   }
   .voice-presets {
     display: flex;
