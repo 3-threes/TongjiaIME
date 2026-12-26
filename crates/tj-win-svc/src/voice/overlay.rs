@@ -894,13 +894,14 @@ unsafe fn voice_bar_mode_of(rt: &OverlayRuntime) -> Option<voice_bar::VoiceBarMo
 }
 
 unsafe fn notice_target_pill_dp(text: &str, sub: Option<&str>, dpi: u32) -> (f32, f32) {
-    let mut text_w = measure_text_px(text, dpf(12.0, dpi), DWRITE_FONT_WEIGHT_MEDIUM) as f32;
+    let mut text_w = measure_text_px(text, dpf(12.2, dpi), DWRITE_FONT_WEIGHT_MEDIUM) as f32;
     if let Some(s) = sub {
         text_w = text_w.max(measure_text_px(s, dpf(10.8, dpi), DWRITE_FONT_WEIGHT_NORMAL) as f32);
     }
     let text_dp = text_w * 96.0 / (dpi.max(96) as f32);
-    let pill_w_dp = (44.0 + text_dp).clamp(104.0, 336.0);
-    let pill_h_dp = if sub.is_some() { 48.0 } else { 32.0 };
+    let side_pad = if sub.is_some() { 64.0 } else { 56.0 };
+    let pill_w_dp = (side_pad + text_dp).clamp(112.0, 392.0);
+    let pill_h_dp = if sub.is_some() { 48.0 } else { 36.0 };
     (pill_w_dp, pill_h_dp)
 }
 
@@ -2824,60 +2825,52 @@ unsafe fn paint_notice_card(
     let px = (w as f32 - pill_w) * 0.5;
     // 与 voice_bar::paint_voice_bar 完全一致的底边基准，确保从录音/识别原地变形时零上下跳动
     let py = (h as f32 - d(voice_bar::PAD_BOTTOM_DP) - pill_h).max(d(4.0));
-    let r = if sub.is_some() {
-        d(13.0)
-    } else {
-        pill_h * 0.5
-    };
+    // 始终保持全圆角柔白大胶囊，贴合极简浮岛气质
+    let r = pill_h * 0.5;
 
     let Some((bmp, g)) = begin_pargb_graphics(bits, w, h) else {
         return;
     };
 
-    // 与小巧语音浮岛完全一致的轻薄暗调接触投影（严格 PARGB，深浅背景零发白）
-    for &(spread, dy, alpha) in &[(3.2f32, 3.4f32, 10u8), (1.6, 1.8, 15), (0.6, 0.9, 20)] {
+    // 蓬松柔和的漫反射浮空投影（严格 PARGB，深浅桌面零发灰发白）
+    for &(spread, dy, alpha) in &[
+        (5.4f32, 5.2f32, 8u8),
+        (2.8, 2.8, 12),
+        (1.0, 1.2, 16),
+    ] {
         let e = d(spread);
         let sh = pill_h + e * 1.1;
-        let sr = if sub.is_some() { r + e * 0.45 } else { sh * 0.5 };
+        let sr = sh * 0.5;
         fill_round_rect(
             g,
             px - e,
-            py - e * 0.25 + d(dy),
+            py - e * 0.22 + d(dy),
             pill_w + e * 2.0,
             sh,
             sr,
-            argb(alpha, 16, 14, 34),
+            argb(alpha, 18, 18, 28),
         );
     }
 
-    // 同款瓷白底 + 细腻边框
-    fill_round_rect(g, px, py, pill_w, pill_h, r, argb(255, 253, 253, 255));
-    let border_rgb = match tone {
-        NoticeTone::Info => mix_rgb(hairline_rgb, brand_rgb, 0.24),
-        NoticeTone::Success => (186, 232, 210),
-        NoticeTone::Warn => (242, 218, 178),
-        NoticeTone::Error => (244, 198, 204),
-    };
+    // 温润陶瓷柔白底 + 极淡中性微边（不靠彩色框线抢戏）
+    fill_round_rect(g, px, py, pill_w, pill_h, r, argb(248, 252, 251, 250));
     stroke_round_rect(
         g,
         px + 0.5,
         py + 0.5,
         pill_w - 1.0,
         pill_h - 1.0,
-        if sub.is_some() { r - 0.5 } else { (pill_h - 1.0) * 0.5 },
-        argb(215, border_rgb.0, border_rgb.1, border_rgb.2),
+        (pill_h - 1.0) * 0.5,
+        argb(150, 224, 222, 220),
         1.0,
     );
 
-    let icon_cx = px + d(17.5);
-    let icon_cy = if sub.is_some() {
-        py + d(17.5)
-    } else {
-        py + pill_h * 0.5
-    };
+    let icon_cx = px + if sub.is_some() { d(22.0) } else { d(19.5) };
+    let icon_cy = py + pill_h * 0.5;
+    let sep_x = icon_cx + d(12.5);
     let fa = |base: u8| -> u8 { ((base as f32) * fade).round().clamp(0.0, 255.0) as u8 };
 
-    // 原框展开到位前先柔和过渡，展开过半后淡入图标与文字
+    // 原框展开到位前先柔和过渡，展开过半后淡入图标、极细竖线与文字
     if fade > 0.04 {
         match tone {
             NoticeTone::Info => {
@@ -2900,7 +2893,7 @@ unsafe fn paint_notice_card(
                 draw_check_icon(g, icon_cx, icon_cy, d(3.8), argb(fa(255), 26, 152, 94), d(1.65));
             }
             NoticeTone::Warn => {
-                let col = argb(fa(255), 214, 130, 24);
+                let col = argb(fa(255), 206, 122, 22);
                 let mut pen: *mut GpPen = null_mut();
                 GdipCreatePen1(col, d(1.65), UnitPixel, &mut pen);
                 GdipSetPenStartCap(pen, LineCapRound);
@@ -2910,9 +2903,16 @@ unsafe fn paint_notice_card(
                 fill_circle(g, icon_cx, icon_cy + d(3.2), d(1.05), col);
             }
             NoticeTone::Error => {
-                draw_close_icon(g, icon_cx, icon_cy, d(3.2), argb(fa(255), 216, 68, 82), d(1.6));
+                draw_close_icon(g, icon_cx, icon_cy, d(3.2), argb(fa(255), 210, 62, 76), d(1.6));
             }
         }
+
+        // 极细竖线分隔图标与文字（贴近参考胶囊的秩序感）
+        let sep_h = if sub.is_some() { d(18.0) } else { d(13.0) };
+        let mut sep_pen: *mut GpPen = null_mut();
+        GdipCreatePen1(argb(fa(88), 140, 138, 146), d(1.0), UnitPixel, &mut sep_pen);
+        GdipDrawLine(g, sep_pen, sep_x, icon_cy - sep_h * 0.5, sep_x, icon_cy + sep_h * 0.5);
+        GdipDeletePen(sep_pen);
     } else {
         // 横向撑开前几帧保留原基础框中心 3 颗极淡微珠过渡，消除闪白空框感
         let step = d(8.6);
@@ -2935,8 +2935,8 @@ unsafe fn paint_notice_card(
     GdiFlush();
 
     if fade > 0.04 {
-        let text_left = (icon_cx + d(11.0)).round() as i32;
-        let text_right = (px + pill_w - d(12.0)).round() as i32;
+        let text_left = (sep_x + d(10.0)).round() as i32;
+        let text_right = (px + pill_w - if sub.is_some() { d(18.0) } else { d(16.0) }).round() as i32;
         if text_right > text_left + dp(12, dpi) {
             let main_rc = RECT {
                 left: text_left,
@@ -2955,9 +2955,9 @@ unsafe fn paint_notice_card(
             let mut items = vec![DWriteItem {
                 text,
                 rc: main_rc,
-                size_px: d(12.0),
+                size_px: d(12.2),
                 weight: DWRITE_FONT_WEIGHT_MEDIUM,
-                color: rgb(46, 44, 62),
+                color: rgb(36, 36, 44),
                 center: false,
             }];
             if let Some(s) = sub {
