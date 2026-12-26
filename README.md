@@ -81,7 +81,7 @@
 
 ## 下载
 
-[Windows x64 在线安装器](https://cnb.cool/NTZ-333/TongjiaIME/-/releases/tag/v1.0.1-beta.6) · 1.0.1 Beta 6（[GitHub Releases](https://github.com/3-threes/TongjiaIME/releases/tag/v1.0.1-beta.6)），测试包未做 Windows 代码签名。源码见 [GitHub](https://github.com/3-threes/TongjiaIME) 和 [CNB](https://cnb.cool/NTZ-333/TongjiaIME)。
+[Windows x64 在线安装器](https://cnb.cool/NTZ-333/TongjiaIME/-/releases/tag/v1.0.1-beta.6) · 1.0.1 Beta 6，测试包未做 Windows 代码签名。源码见 [GitHub](https://github.com/3-threes/TongjiaIME) 和 [CNB](https://cnb.cool/NTZ-333/TongjiaIME)。
 
 在线安装器从 CNB 下载[词典和语言模型](https://cnb.cool/NTZ-333/TongjiaIME/-/releases/tag/online-data-1.0.1-beta.1-9f9bfed68823)。已发布的 Beta 2 默认勾选语音和长上下文，可在「自定义安装」中取消。
 
