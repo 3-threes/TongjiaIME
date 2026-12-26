@@ -162,6 +162,7 @@ const HOTKEY_AI_ACTION_ID: i32 = 103;
 const HOTKEY_VOICE_RETRY_ID: i32 = 104;
 const HOTKEY_RECORDER_TOGGLE_ID: i32 = 105;
 const HOTKEY_SUBTITLE_TOGGLE_ID: i32 = 106;
+const HOTKEY_QUICK_POLISH_ID: i32 = 107;
 const VERT_EXPAND_COLS: usize = 4;
 const TOOLS_MENU_COUNT: usize = 7;
 
@@ -5331,6 +5332,9 @@ fn main() -> Result<()> {
         }
         if let Ok(Some((mods, vk, _))) = parse_global_hotkey("Alt+B") {
             let _ = RegisterHotKey(hwnd, HOTKEY_SUBTITLE_TOGGLE_ID, mods, vk);
+        }
+        if let Ok(Some((mods, vk, _))) = parse_global_hotkey("Alt+P") {
+            let _ = RegisterHotKey(hwnd, HOTKEY_QUICK_POLISH_ID, mods, vk);
         }
         SetTimer(hwnd, TIMER_FG_TRACK_ID, FG_TRACK_INTERVAL_MS, None);
         if let Ok(mut tr) = core.fg_tracker.lock() {

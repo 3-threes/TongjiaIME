@@ -1184,6 +1184,13 @@
             </div>
 
             <div class="setting-row">
+              <div class="row-title">一键静默文本润色</div>
+              <div class="row-right">
+                <span class="kbd-group" aria-hidden="true"><kbd>Alt</kbd><span class="kbd-plus">+</span><kbd>P</kbd></span>
+              </div>
+            </div>
+
+            <div class="setting-row">
               <div class="row-title">选区文字 AI 指令条</div>
               <div class="row-right">
                 <span class="kbd-group" aria-hidden="true"><kbd>Alt</kbd><span class="kbd-plus">+</span><kbd>Q</kbd></span>

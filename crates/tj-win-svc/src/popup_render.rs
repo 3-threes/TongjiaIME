@@ -4890,6 +4890,11 @@ pub(crate) unsafe extern "system" fn popup_wnd_proc(
                             vc.subtitle_toggle(&ctx.core);
                         }
                     }
+                    HOTKEY_QUICK_POLISH_ID => {
+                        if let Some(vc) = VOICE_CTRL.get() {
+                            vc.on_quick_polish_hotkey(&ctx.core);
+                        }
+                    }
                     _ => {}
                 }
             }

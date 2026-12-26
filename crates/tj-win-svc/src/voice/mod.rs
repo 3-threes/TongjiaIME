@@ -906,6 +906,174 @@ impl VoiceController {
             });
     }
 
+    /// 全局热键 `Alt + P`：不说话、不弹窗，选中文字一键静默润色并原地替换（自动适配当前应用风格与风格包）。
+    pub fn on_quick_polish_hotkey(self: &Arc<Self>, core: &Arc<ServiceCore>) {
+        let prefs = core.snapshot_prefs();
+        let (accent, light, material) = resolve_theme_flags(&prefs);
+        let fg_hwnd = unsafe { GetForegroundWindow() as isize };
+        let (_, anchor, suppressed) = inspect_foreground_tsf(core, fg_hwnd);
+        if suppressed {
+            return;
+        }
+        if !self.has_usable_llm(&prefs) {
+            overlay::show(OverlayShowReq {
+                kind: OverlayKind::Notice {
+                    text: "一键润色需先配置文字 AI 接口".into(),
+                    sub: Some("请在「设置 → AI → 文字 AI」配置 API 或本地 Ollama".into()),
+                    tone: NoticeTone::Warn,
+                    auto_hide_ms: 2800,
+                },
+                anchor,
+                accent,
+                light,
+                material,
+            });
+            return;
+        }
+        let app_exe = crate::foreground_process_exe();
+        let app_name = app_exe
+            .as_deref()
+            .map(crate::friendly_app_name)
+            .unwrap_or_default();
+
+        let this = Arc::clone(self);
+        let core_c = Arc::clone(core);
+        let _ = thread::Builder::new()
+            .name("tj-quick-polish".into())
+            .spawn(move || {
+                thread::sleep(Duration::from_millis(55));
+                let Some(selected) = capture_selected_text_safely() else {
+                    overlay::show(OverlayShowReq {
+                        kind: OverlayKind::Notice {
+                            text: "请先选中要润色的文字".into(),
+                            sub: Some("选中文字（或 Ctrl+A）后按 Alt + P 即可直接原地润色".into()),
+                            tone: NoticeTone::Info,
+                            auto_hide_ms: 2000,
+                        },
+                        anchor,
+                        accent,
+                        light,
+                        material,
+                    });
+                    return;
+                };
+                let prefs_now = core_c.snapshot_prefs();
+                let (accent, light, material) = resolve_theme_flags(&prefs_now);
+                let matched_pack = this.styles.match_for_app(app_exe.as_deref());
+                let scene_hint = matched_pack
+                    .as_ref()
+                    .map(|p| p.name.clone())
+                    .unwrap_or_else(|| {
+                        if prefs_now.voice_ai_style == "auto" || prefs_now.voice_ai_style.is_empty() {
+                            llm::classify_app_scene(app_exe.as_deref()).1.to_string()
+                        } else {
+                            prefs_now.voice_ai_style.clone()
+                        }
+                    });
+                overlay::show(OverlayShowReq {
+                    kind: OverlayKind::Notice {
+                        text: format!("正在润色（{scene_hint}）…"),
+                        sub: None,
+                        tone: NoticeTone::Info,
+                        auto_hide_ms: 12_000,
+                    },
+                    anchor,
+                    accent,
+                    light,
+                    material: material.clone(),
+                });
+
+                let started = Instant::now();
+                let cfg = this.build_llm_config(&prefs_now);
+                let (vocab_entries, vocab_terms) = this.collect_vocab_terms(&core_c);
+                let pack_ref = matched_pack
+                    .as_ref()
+                    .map(|p| (p.name.as_str(), p.prompt.as_str()));
+                match llm::polish_dictation_with_pack(
+                    &cfg,
+                    &selected,
+                    &prefs_now.voice_ai_style,
+                    app_exe.as_deref(),
+                    &vocab_terms,
+                    pack_ref,
+                ) {
+                    Ok(polished) if !polished.trim().is_empty() => {
+                        let fixed = llm::apply_vocab_replacements(polished.trim(), &vocab_entries);
+                        let duration_ms = started.elapsed().as_millis().min(u32::MAX as u128) as u32;
+                        let _ = this.history.record(
+                            "polish",
+                            selected,
+                            fixed.clone(),
+                            app_name,
+                            format!("快捷键润色 · {}", prefs_now.voice_ai_model.trim()),
+                            duration_ms,
+                        );
+                        let now_fg = unsafe { GetForegroundWindow() as isize };
+                        if now_fg == fg_hwnd {
+                            overlay::hide();
+                            let _ = commit_voice_text(&core_c, None, fg_hwnd, fixed, None);
+                            overlay::show(OverlayShowReq {
+                                kind: OverlayKind::Notice {
+                                    text: "已原地润色替换".into(),
+                                    sub: Some("Ctrl + Z 可撤回，原稿已留存于历史".into()),
+                                    tone: NoticeTone::Success,
+                                    auto_hide_ms: 1600,
+                                },
+                                anchor,
+                                accent,
+                                light,
+                                material,
+                            });
+                        } else {
+                            unsafe {
+                                let _ = crate::write_clipboard_text_raw(&fixed);
+                            }
+                            overlay::show(OverlayShowReq {
+                                kind: OverlayKind::Notice {
+                                    text: "润色完成，已复制到剪贴板".into(),
+                                    sub: Some("检测到前台窗口已切换，未直接覆盖".into()),
+                                    tone: NoticeTone::Success,
+                                    auto_hide_ms: 2200,
+                                },
+                                anchor,
+                                accent,
+                                light,
+                                material,
+                            });
+                        }
+                    }
+                    Ok(_) => {
+                        overlay::show(OverlayShowReq {
+                            kind: OverlayKind::Notice {
+                                text: "AI 未返回润色结果".into(),
+                                sub: None,
+                                tone: NoticeTone::Warn,
+                                auto_hide_ms: 2000,
+                            },
+                            anchor,
+                            accent,
+                            light,
+                            material,
+                        });
+                    }
+                    Err(e) => {
+                        overlay::show(OverlayShowReq {
+                            kind: OverlayKind::Notice {
+                                text: "一键润色失败".into(),
+                                sub: Some(e),
+                                tone: NoticeTone::Error,
+                                auto_hide_ms: 2800,
+                            },
+                            anchor,
+                            accent,
+                            light,
+                            material,
+                        });
+                    }
+                }
+            });
+    }
+
     /// 全局热键 `Alt + Q`：静音选区文字 AI 快捷指令条（无需开启语音，绝不触发右 Alt 录音）。
     pub fn on_ai_action_hotkey(self: &Arc<Self>, core: &Arc<ServiceCore>) {
         let prefs = core.snapshot_prefs();
