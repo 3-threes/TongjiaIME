@@ -1549,6 +1549,44 @@
       checkUpdates.onclick = () => checkRelease(false);
       syncUpdateButton();
     }
+    root.querySelectorAll('[data-update-channel]').forEach(btn => {
+      btn.onclick = () => {
+        const ch = btn.dataset.updateChannel === 'beta' ? 'beta' : 'stable';
+        availableRelease = null;
+        savePrefs(p => { p.update_channel = ch; }, ch === 'beta' ? '已切换至测试版更新通道' : '已切换至稳定版更新通道');
+      };
+    });
+    const btnRepairIme = $('#btnRepairIme');
+    if (btnRepairIme) {
+      btnRepairIme.onclick = async () => {
+        const res = await rpc('repair_ime', {});
+        if (res && res.ok) {
+          showToast(res.data && res.data.tsf_present === false
+            ? '服务状态已刷新（未检测到 TSF 模块，建议重新运行安装器）'
+            : '输入法状态与热键已修复刷新');
+        } else {
+          showToast((res && res.error) || '修复失败，请重试');
+        }
+      };
+    }
+    const btnRestartSvc = $('#btnRestartSvc');
+    if (btnRestartSvc) {
+      btnRestartSvc.onclick = () => {
+        openConfirm('重启核心服务？', '将无感重启后台输入法服务，个人词库与设置不会丢失。', '重启', async () => {
+          const res = await rpc('restart_service', {});
+          if (res && res.ok) showToast('正在重启核心服务…');
+          else showToast((res && res.error) || '重启失败');
+        });
+      };
+    }
+    const btnOpenOnboarding = $('#btnOpenOnboarding');
+    if (btnOpenOnboarding) {
+      btnOpenOnboarding.onclick = () => {
+        state.onboardingStep = 0;
+        state.activeModal = 'onboarding';
+        renderSheetModal();
+      };
+    }
     const btnExportDiag = $('#btnExportDiag');
     if (btnExportDiag) {
       btnExportDiag.onclick = async () => {

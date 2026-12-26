@@ -874,13 +874,6 @@
             </div>
           </div>
           <div class="setting-row">
-            <div class="row-title">导出字数报表</div>
-            <div class="row-right">
-              <button type="button" class="btn" data-report="csv">CSV</button>
-              <button type="button" class="btn" data-report="json">JSON</button>
-            </div>
-          </div>
-          <div class="setting-row">
             <div class="row-meta">
               <div class="row-title">数据目录</div>
               <div class="row-desc" style="font-family:var(--font-mono);font-size:11.5px;">${escapeHtml(state.data.config_dir || '%APPDATA%\\Tongjia')}</div>
@@ -1033,7 +1026,8 @@
     releaseBusy = true;
     syncUpdateButton();
     try {
-      const result = await rpc('check_for_updates');
+      const ch = (state.data && state.data.prefs && state.data.prefs.update_channel) || 'stable';
+      const result = await rpc('check_for_updates', { channel: ch });
       if (!result?.ok) throw new Error();
       if (result.status !== 'available') {
         if (!automatic) showToast(result.status === 'empty' ? '暂无已发布版本' : '已是最新版本');
@@ -1176,6 +1170,13 @@
             打开设置时检查更新
             <button type="button" role="switch" class="switch ${state.data.prefs.auto_update ? 'on' : ''}" aria-checked="${!!state.data.prefs.auto_update}" data-toggle="auto_update" aria-label="打开设置时检查更新"></button>
           </div>
+          <div class="update-auto" style="margin-top:8px;">
+            更新通道
+            <div class="segmented" role="radiogroup" aria-label="更新通道">
+              <button type="button" class="seg-btn ${state.data.prefs.update_channel !== 'beta' ? 'active' : ''}" data-update-channel="stable">稳定版</button>
+              <button type="button" class="seg-btn ${state.data.prefs.update_channel === 'beta' ? 'active' : ''}" data-update-channel="beta">测试版</button>
+            </div>
+          </div>
         </div>
 
         <div class="changelog-card">
@@ -1184,14 +1185,38 @@
             <span class="changelog-ver">${escapeHtml(appVer)}</span>
           </div>
           <ul class="changelog-list">
-            <li>改进漏键、重键和中英混输的候选顺序</li>
-            <li>按 Tab 预览联想，按 Esc 取消</li>
-            <li>修正常用语重复计数</li>
-            <li>升级时保留个人词库和应用偏好</li>
+            <li>支持双离线语音模型（X-ASR / Qwen3-ASR）与离线中英整句翻译</li>
+            <li>新增桌面 AI 录音笔、实时双语字幕条与 Alt + Q 选区 AI（连按两次原地润色）</li>
+            <li>支持自定义应用风格包、口述快捷口令与本地零延迟自动分条分段</li>
+            <li>个人备份导出统一包含字数统计，新增服务一键修复与双通道更新</li>
           </ul>
         </div>
 
         <div class="card">
+          <div class="setting-row clickable" id="btnRepairIme">
+            <div class="about-row-left">
+              <svg class="about-row-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+              <span class="row-title">修复输入法状态</span>
+            </div>
+            <div class="row-right">${chev}</div>
+          </div>
+
+          <div class="setting-row clickable" id="btnRestartSvc">
+            <div class="about-row-left">
+              <svg class="about-row-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+              <span class="row-title">重启核心服务</span>
+            </div>
+            <div class="row-right">${chev}</div>
+          </div>
+
+          <div class="setting-row clickable" id="btnOpenOnboarding">
+            <div class="about-row-left">
+              <svg class="about-row-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+              <span class="row-title">上手引导</span>
+            </div>
+            <div class="row-right">${chev}</div>
+          </div>
+
           <div class="setting-row clickable" id="btnExportDiag">
             <div class="about-row-left">
               <svg class="about-row-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M12 18v-6"/><path d="M9 15l3 3 3-3"/></svg>

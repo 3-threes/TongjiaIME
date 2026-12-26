@@ -209,6 +209,24 @@ const SYMBOL_TAB_BAR_H: i32 = 36;
 
 static UI_HWND: AtomicIsize = AtomicIsize::new(0);
 static RUNNING: AtomicBool = AtomicBool::new(true);
+
+pub(crate) fn request_sync_global_hotkeys() {
+    let hwnd = UI_HWND.load(Ordering::SeqCst) as HWND;
+    if !hwnd.is_null() {
+        unsafe {
+            PostMessageW(hwnd, WM_APP_SYNC_HOTKEYS, 0, 0);
+        }
+    }
+}
+
+pub(crate) fn request_graceful_shutdown() {
+    let hwnd = UI_HWND.load(Ordering::SeqCst) as HWND;
+    if !hwnd.is_null() {
+        unsafe {
+            PostMessageW(hwnd, WM_APP_SHUTDOWN, 0, 0);
+        }
+    }
+}
 pub(crate) static SUPPRESS_CLIP_CAPTURE: AtomicBool = AtomicBool::new(false);
 static GLOBAL_CORE: OnceLock<Arc<ServiceCore>> = OnceLock::new();
 static VOICE_CTRL: OnceLock<Arc<voice::VoiceController>> = OnceLock::new();
@@ -5055,8 +5073,21 @@ pub(crate) fn dp(val: i32, dpi: u32) -> i32 {
 fn main() -> Result<()> {
     install_crash_hook("tj-win-svc");
     let open_settings_arg = std::env::args().any(|a| a == "--open-settings");
+    let wait_restart_arg = std::env::args().any(|a| a == "--wait-restart");
     let mutex_name = to_wide("Local\\TongjiaRustImeSvcMutexV1");
-    let mutex = unsafe { CreateMutexW(null(), 1, mutex_name.as_ptr()) };
+    let mut mutex = unsafe { CreateMutexW(null(), 1, mutex_name.as_ptr()) };
+    if wait_restart_arg && !mutex.is_null() && unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        for _ in 0..32 {
+            unsafe {
+                CloseHandle(mutex);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(80));
+            mutex = unsafe { CreateMutexW(null(), 1, mutex_name.as_ptr()) };
+            if mutex.is_null() || unsafe { GetLastError() } != ERROR_ALREADY_EXISTS {
+                break;
+            }
+        }
+    }
     if !mutex.is_null() && unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         unsafe {
             CloseHandle(mutex);

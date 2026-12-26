@@ -120,7 +120,17 @@ fn version(raw: &str) -> Option<[u16; 4]> {
     parts.next().is_none().then_some(result)
 }
 
+#[cfg(test)]
 fn evaluate(bytes: &[u8], local: &str, edition: &str) -> Option<Option<Release>> {
+    evaluate_channel(bytes, local, edition, "")
+}
+
+fn evaluate_channel(
+    bytes: &[u8],
+    local: &str,
+    edition: &str,
+    channel: &str,
+) -> Option<Option<Release>> {
     if bytes.len() > LIMIT {
         return None;
     }
@@ -129,6 +139,11 @@ fn evaluate(bytes: &[u8], local: &str, edition: &str) -> Option<Option<Release>>
         return None;
     }
     let current = version(local)?;
+    let allow_preview = match channel.trim() {
+        "beta" => true,
+        "stable" => false,
+        _ => current[3] != u16::MAX,
+    };
     let mut best = None;
     for mut item in feed.releases {
         let v = version(&item.version)?;
@@ -145,8 +160,7 @@ fn evaluate(bytes: &[u8], local: &str, edition: &str) -> Option<Option<Release>>
             return None;
         }
         item.sha256.make_ascii_lowercase();
-        // Stable installations never opt into previews.
-        if item.edition != edition || (current[3] == u16::MAX && v[3] != u16::MAX) {
+        if item.edition != edition || (!allow_preview && v[3] != u16::MAX) {
             continue;
         }
         if best
@@ -471,10 +485,11 @@ fn read_source(
     source: &Source,
     local: &str,
     edition: &str,
+    channel: &str,
     get: impl Fn(&str, &str) -> Option<Vec<u8>>,
 ) -> Option<Option<Release>> {
     let (host, path) = source.endpoint()?;
-    let read = |host: &str, path: &str| evaluate(&get(host, path)?, local, edition);
+    let read = |host: &str, path: &str| evaluate_channel(&get(host, path)?, local, edition, channel);
     read(host, &path).or_else(|| {
         if source.provider != "github" {
             return None;
@@ -486,9 +501,20 @@ fn read_source(
     })
 }
 
+#[cfg(test)]
 fn check_with(
     local: &str,
     edition: &str,
+    sources: &str,
+    get: impl Fn(&str, &str) -> Option<Vec<u8>> + Copy + Send + 'static,
+) -> Option<(Value, Option<Plan>)> {
+    check_with_channel(local, edition, "", sources, get)
+}
+
+fn check_with_channel(
+    local: &str,
+    edition: &str,
+    channel: &str,
     sources: &str,
     get: impl Fn(&str, &str) -> Option<Vec<u8>> + Copy + Send + 'static,
 ) -> Option<(Value, Option<Plan>)> {
@@ -496,9 +522,9 @@ fn check_with(
     let (tx, rx) = mpsc::channel();
     for source in sources {
         let tx = tx.clone();
-        let (local, edition) = (local.to_owned(), edition.to_owned());
+        let (local, edition, channel) = (local.to_owned(), edition.to_owned(), channel.to_owned());
         std::thread::spawn(move || {
-            if let Some(result) = read_source(&source, &local, &edition, get) {
+            if let Some(result) = read_source(&source, &local, &edition, &channel, get) {
                 let _ = tx.send((source, result));
             }
         });
@@ -543,9 +569,22 @@ fn check_with(
     ))
 }
 
-pub(super) fn check() -> String {
-    let result = installed_edition()
-        .and_then(|edition| check_with(env!("CARGO_PKG_VERSION"), &edition, SOURCES, signed_fetch));
+pub(super) fn check_with_payload(payload: &str) -> String {
+    #[derive(Deserialize, Default)]
+    #[serde(default)]
+    struct Req {
+        channel: String,
+    }
+    let req = serde_json::from_str::<Req>(payload).unwrap_or_default();
+    let result = installed_edition().and_then(|edition| {
+        check_with_channel(
+            env!("CARGO_PKG_VERSION"),
+            &edition,
+            &req.channel,
+            SOURCES,
+            signed_fetch,
+        )
+    });
     let (info, plan) = result.unwrap_or_else(|| (json!({"ok":false}), None));
     if let Ok(mut pending) = PENDING.lock() {
         *pending = plan;
@@ -1027,6 +1066,30 @@ mod tests {
     }
 
     #[test]
+    fn stable_channel_skips_prerelease_while_beta_accepts_it() {
+        let raw = feed(json!([
+            {
+                "version": "1.0.2-beta.1",
+                "edition": "full",
+                "file": "TongjiaIME-Setup-1.0.2-beta.1-x64.exe",
+                "size": 100,
+                "sha256": "a".repeat(64)
+            },
+            {
+                "version": "1.0.1",
+                "edition": "full",
+                "file": "TongjiaIME-Setup-1.0.1-x64.exe",
+                "size": 100,
+                "sha256": "b".repeat(64)
+            }
+        ]));
+        let stable = evaluate_channel(&raw, "1.0.0", "full", "stable").unwrap().unwrap();
+        assert_eq!(stable.version, "1.0.1");
+        let beta = evaluate_channel(&raw, "1.0.0", "full", "beta").unwrap().unwrap();
+        assert_eq!(beta.version, "1.0.2-beta.1");
+    }
+
+    #[test]
     #[ignore = "Explicit CNB download and update check without launching an installer"]
     fn live_signed_upgrade() {
         let root = PathBuf::from(std::env::var_os("TJ_UPDATE_TEST_DIR").unwrap());
@@ -1048,7 +1111,7 @@ mod tests {
     fn live_update_source() {
         let sources: Vec<Source> = serde_json::from_str(SOURCES).unwrap();
         for source in sources {
-            let result = read_source(&source, env!("CARGO_PKG_VERSION"), "full", fetch)
+            let result = read_source(&source, env!("CARGO_PKG_VERSION"), "full", "", fetch)
                 .expect("reachable feed");
             eprintln!(
                 "{} reachable, applicable release: {}",

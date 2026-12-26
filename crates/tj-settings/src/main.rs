@@ -438,7 +438,7 @@ mod updates;
 
 fn call_svc_rpc(action: &str, payload: &str) -> String {
     if action == "check_for_updates" {
-        return updates::check();
+        return updates::check_with_payload(payload);
     }
     if action == "download_voice_model" {
         return updates::voice::install_with_payload(payload);

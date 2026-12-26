@@ -69,16 +69,7 @@
       showToast(enabled ? '每日备份已开启' : '已停止自动备份，历史版本已保留');
     });
     auto.onclick = () => state.data.auto_backup ? toggle() :
-      openConfirm('开启每日备份？', '在本机保留最近 7 份明文备份，包含个人智能记忆和剪贴板置顶内容。', '开启', toggle);
-    root.querySelectorAll('[data-report]').forEach(button => {
-      button.onclick = () => runBackup(button, async () => {
-        const action = 'export_stats_' + button.dataset.report;
-        const file = await fileDialog(action);
-        if (file.cancelled || !file.path) return;
-        await backupRpc(action, { path: file.path });
-        showToast('字数报表已导出');
-      });
-    });
+      openConfirm('开启每日备份？', '在本机保留最近 7 份明文备份，包含字数统计、个人智能记忆和剪贴板置顶内容。', '开启', toggle);
   }
 
   function renderBackupSheet(box) {
@@ -168,6 +159,9 @@
 
   function closeSheetModal() {
     if (state.activeModal === 'backup') state.backup = null;
+    if (state.activeModal === 'onboarding' && state.data && state.data.prefs && !state.data.prefs.onboarding_completed) {
+      savePrefs(p => { p.onboarding_completed = true; }, '');
+    }
     state.activeModal = null;
     state.editingSnippetIdx = null;
     state.pendingFuzzyKey = null;
@@ -198,7 +192,120 @@
     box.classList.toggle('fuzzy-sheet', state.activeModal === 'fuzzy');
     box.classList.toggle('snippet-sheet', state.activeModal === 'snippet');
     box.classList.toggle('lex-sheet', state.activeModal === 'userwords' || state.activeModal === 'personal' || state.activeModal === 'blocked' || state.activeModal === 'voice_history' || state.activeModal === 'voice_vocab');
-    box.classList.toggle('ai-compact-sheet', state.activeModal === 'ai_prompt' || state.activeModal === 'voice_models');
+    box.classList.toggle('ai-compact-sheet', state.activeModal === 'ai_prompt' || state.activeModal === 'voice_models' || state.activeModal === 'onboarding');
+
+    if (state.activeModal === 'onboarding') {
+      const step = Math.max(0, Math.min(2, Number(state.onboardingStep || 0)));
+      const curScheme = p.shuangpin || 'full';
+      const schemeChoice = curScheme === 'full' ? 'full' : (isWubiScheme(curScheme) ? 'wubi' : (isCangjieScheme(curScheme) ? 'cangjie' : 'shuangpin'));
+      const voiceOn = Boolean(p.voice_enabled);
+      const stepBodies = [
+        `
+          <div class="ob-title">选择常用输入方案</div>
+          <div class="ob-grid">
+            <button type="button" class="ob-card ${schemeChoice === 'full' ? 'active' : ''}" data-ob-scheme="full">
+              <strong>全拼输入</strong><span>默认推荐 · 中英混输</span>
+            </button>
+            <button type="button" class="ob-card ${schemeChoice === 'shuangpin' ? 'active' : ''}" data-ob-scheme="shuangpin">
+              <strong>双拼 / 小鹤</strong><span>两键一字 · 高效连打</span>
+            </button>
+            <button type="button" class="ob-card ${schemeChoice === 'wubi' ? 'active' : ''}" data-ob-scheme="wubi">
+              <strong>五笔输入</strong><span>86 / 98 / 新世纪</span>
+            </button>
+            <button type="button" class="ob-card ${schemeChoice === 'cangjie' ? 'active' : ''}" data-ob-scheme="cangjie">
+              <strong>仓颉输入</strong><span>三代 / 五代 / 六代</span>
+            </button>
+          </div>
+        `,
+        `
+          <div class="ob-title">按需开启语音与 AI</div>
+          <div class="card" style="margin-top:4px;">
+            <div class="setting-row">
+              <div class="row-title">开启语音输入（按住右 Alt 说话）</div>
+              <div class="row-right">
+                <button type="button" class="switch ${voiceOn ? 'on' : ''}" id="btnObVoiceToggle" aria-label="开启语音输入"></button>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div class="row-title">离线语音与翻译模型</div>
+              <div class="row-right">
+                <button type="button" class="btn" id="btnObGotoModels">去下载</button>
+              </div>
+            </div>
+          </div>
+        `,
+        `
+          <div class="ob-title">记住这 2 个键就够了</div>
+          <div class="ob-keys">
+            <div class="ob-key-row">
+              <span class="kbd-group"><kbd>右 Alt</kbd></span>
+              <span>说话上屏 · 选中文字说话即改写</span>
+            </div>
+            <div class="ob-key-row">
+              <span class="kbd-group"><kbd>Alt</kbd><span class="kbd-plus">+</span><kbd>Q</kbd></span>
+              <span>选区文字 AI · 连按两次直接原地润色</span>
+            </div>
+          </div>
+          <input type="text" class="ai-input" id="obTryInput" placeholder="在这里试打一句中文体验一下…" style="margin-top:6px;" />
+        `
+      ];
+      box.innerHTML = `
+        <div class="ob-wrap">
+          <div class="ob-head">
+            <div class="ob-dots" aria-hidden="true">
+              <i class="${step === 0 ? 'on' : ''}"></i>
+              <i class="${step === 1 ? 'on' : ''}"></i>
+              <i class="${step === 2 ? 'on' : ''}"></i>
+            </div>
+            <button type="button" class="ai-key-clear-link" id="btnObSkip">跳过</button>
+          </div>
+          <div class="ob-body">${stepBodies[step]}</div>
+          <div class="ob-foot">
+            ${step > 0 ? '<button type="button" class="btn" id="btnObPrev">上一步</button>' : '<span></span>'}
+            <button type="button" class="btn btn-primary" id="btnObNext">${step < 2 ? '下一步' : '开始使用'}</button>
+          </div>
+        </div>
+      `;
+      const finishOb = () => {
+        state.activeModal = null;
+        renderSheetModal();
+        savePrefs(pr => { pr.onboarding_completed = true; }, '');
+      };
+      $('#btnObSkip').onclick = finishOb;
+      const prevBtn = $('#btnObPrev');
+      if (prevBtn) prevBtn.onclick = () => { state.onboardingStep = step - 1; renderSheetModal(); };
+      $('#btnObNext').onclick = () => {
+        if (step < 2) { state.onboardingStep = step + 1; renderSheetModal(); }
+        else finishOb();
+      };
+      box.querySelectorAll('[data-ob-scheme]').forEach(btn => {
+        btn.onclick = () => {
+          const v = btn.dataset.obScheme;
+          const target = v === 'full' ? 'full' : (v === 'wubi' ? (state.lastWubi || 'wubi86') : (v === 'cangjie' ? (state.lastCangjie || 'cangjie5') : (state.lastShuangpin || 'xiaohe')));
+          savePrefs(pr => { pr.shuangpin = target; }, '').then(() => renderSheetModal());
+        };
+      });
+      const vTog = $('#btnObVoiceToggle');
+      if (vTog) {
+        vTog.onclick = () => {
+          savePrefs(pr => { pr.voice_enabled = !pr.voice_enabled; }, '').then(() => renderSheetModal());
+        };
+      }
+      const mBtn = $('#btnObGotoModels');
+      if (mBtn) {
+        mBtn.onclick = () => {
+          savePrefs(pr => { pr.onboarding_completed = true; }, '');
+          state.tab = 'voice';
+          state.activeModal = 'voice_models';
+          render();
+          renderSheetModal();
+        };
+      }
+      if (step === 2) {
+        requestAnimationFrame(() => { const el = $('#obTryInput'); if (el) el.focus(); });
+      }
+      return;
+    }
 
     if (state.activeModal === 'voice_models') {
       const v = state.data.voice || {};

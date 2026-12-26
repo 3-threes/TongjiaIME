@@ -103,6 +103,11 @@
       }
       applyThemeTokens();
       render();
+      if (isHost && state.data.prefs && state.data.prefs.onboarding_completed === false) {
+        state.onboardingStep = 0;
+        state.activeModal = 'onboarding';
+        renderSheetModal();
+      }
       if (isHost && state.data.prefs.auto_update) {
         setTimeout(() => { if (state.data.prefs.auto_update) checkRelease(true); }, 550);
       }

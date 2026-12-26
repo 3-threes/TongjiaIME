@@ -205,6 +205,26 @@ async function runCdpRegression(browserExe, htmlFile) {
         return { ok, overflow, snippet: txt.slice(0, 180) };
       })()`);
       assert.ok(modalCheck.ok, `[${theme}] Voice model modal check failed: ${JSON.stringify(modalCheck)}`);
+
+      // Check unified backup export (no standalone stats export row) + updates channel/repair/onboarding modal
+      const releaseReadinessCheck = await evalJs(`(() => {
+        document.querySelector('.nav-item[data-tab="dict"]').click();
+        const noStandaloneStatsExport = !document.querySelector('[data-report]') && !document.body.innerText.includes('导出字数报表');
+        document.querySelector('.nav-item[data-tab="updates"]').click();
+        const hasChannel = Boolean(document.querySelector('[data-update-channel="stable"]')) && Boolean(document.querySelector('[data-update-channel="beta"]'));
+        const hasRepair = Boolean(document.getElementById('btnRepairIme')) && Boolean(document.getElementById('btnRestartSvc'));
+        const obBtn = document.getElementById('btnOpenOnboarding');
+        if (obBtn) obBtn.click();
+        const box = document.getElementById('sheetBox');
+        const hasOb = Boolean(box && box.innerText.includes('选择常用输入方案'));
+        const skipBtn = document.getElementById('btnObSkip');
+        if (skipBtn) skipBtn.click();
+        return { noStandaloneStatsExport, hasChannel, hasRepair, hasOb };
+      })()`);
+      assert.ok(
+        releaseReadinessCheck.noStandaloneStatsExport && releaseReadinessCheck.hasChannel && releaseReadinessCheck.hasRepair && releaseReadinessCheck.hasOb,
+        `[${theme}] Release readiness UI check failed: ${JSON.stringify(releaseReadinessCheck)}`
+      );
     }
 
     assert.equal(errors.length, 0, `Browser runtime errors:\n${errors.join('\n')}`);

@@ -135,6 +135,8 @@ pub(crate) struct UserPrefs {
     pub voice_lookup_target: String,
     pub voice_selection_rewrite: bool,
     pub auto_update: bool,
+    pub update_channel: String,
+    pub onboarding_completed: bool,
     pub show_toolbar: bool,
     pub toolbar_x: Option<i32>,
     pub toolbar_y: Option<i32>,
@@ -217,6 +219,12 @@ impl Default for UserPrefs {
             voice_lookup_target: "zh".to_string(),
             voice_selection_rewrite: false,
             auto_update: true,
+            update_channel: if env!("CARGO_PKG_VERSION").contains('-') {
+                "beta".to_string()
+            } else {
+                "stable".to_string()
+            },
+            onboarding_completed: false,
             show_toolbar: false,
             toolbar_x: None,
             toolbar_y: None,
@@ -228,6 +236,7 @@ pub(crate) fn load_prefs(path: &Path) -> UserPrefs {
     let mut prefs = UserPrefs::default();
     let mut seen_fuzzy_enabled = false;
     let mut saved_clipboard_history = None;
+    let mut saved_onboarding_completed = None;
     let mut legacy_clipboard_prefs = false;
     if let Ok(s) = std::fs::read_to_string(path) {
         for raw in s.lines() {
@@ -467,6 +476,13 @@ pub(crate) fn load_prefs(path: &Path) -> UserPrefs {
                 prefs.voice_cloud_fallback_local = v.trim() == "true";
             } else if let Some(v) = line.strip_prefix("check_updates_on_open=") {
                 prefs.auto_update = v.trim() != "false";
+            } else if let Some(v) = line.strip_prefix("update_channel=") {
+                prefs.update_channel = match v.trim() {
+                    "beta" => "beta".to_string(),
+                    _ => "stable".to_string(),
+                };
+            } else if let Some(v) = line.strip_prefix("onboarding_completed=") {
+                saved_onboarding_completed = Some(v.trim() == "true");
             } else if let Some(v) = line.strip_prefix("voice_trigger_mode=") {
                 prefs.voice_trigger_mode = match v.trim() {
                     "hold" => "hold".to_string(),
@@ -517,6 +533,7 @@ pub(crate) fn load_prefs(path: &Path) -> UserPrefs {
     }
     // 旧版完整配置总会写出剪贴板快捷键。安装器只写方案的种子文件属于新用户。
     prefs.clipboard_history_enabled = saved_clipboard_history.unwrap_or(legacy_clipboard_prefs);
+    prefs.onboarding_completed = saved_onboarding_completed.unwrap_or(legacy_clipboard_prefs);
     if !seen_fuzzy_enabled {
         prefs.fuzzy_enabled = prefs.fuzzy.any_enabled();
     }
@@ -627,6 +644,8 @@ pub(crate) fn try_save_prefs(path: &Path, p: &UserPrefs) -> std::io::Result<()> 
             "voice_lookup_target={}\n",
             "voice_selection_rewrite={}\n",
             "check_updates_on_open={}\n",
+            "update_channel={}\n",
+            "onboarding_completed={}\n",
             "show_toolbar={}\n",
             "toolbar_x={}\n",
             "toolbar_y={}\n",
@@ -723,6 +742,8 @@ pub(crate) fn try_save_prefs(path: &Path, p: &UserPrefs) -> std::io::Result<()> 
         p.voice_lookup_target.replace(['\r', '\n'], ""),
         b(p.voice_selection_rewrite),
         b(p.auto_update),
+        p.update_channel,
+        b(p.onboarding_completed),
         b(p.show_toolbar),
         p.toolbar_x.map(|v| v.to_string()).unwrap_or_default(),
         p.toolbar_y.map(|v| v.to_string()).unwrap_or_default(),

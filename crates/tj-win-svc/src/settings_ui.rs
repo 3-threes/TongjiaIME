@@ -541,6 +541,10 @@ struct PrefsDto {
     #[serde(default)]
     auto_update: bool,
     #[serde(default)]
+    update_channel: String,
+    #[serde(default)]
+    onboarding_completed: bool,
+    #[serde(default)]
     show_toolbar: bool,
     #[serde(default)]
     toolbar_x: Option<i32>,
@@ -645,6 +649,8 @@ impl From<&UserPrefs> for PrefsDto {
             voice_lookup_target: p.voice_lookup_target.clone(),
             voice_selection_rewrite: p.voice_selection_rewrite,
             auto_update: p.auto_update,
+            update_channel: p.update_channel.clone(),
+            onboarding_completed: p.onboarding_completed,
             show_toolbar: p.show_toolbar,
             toolbar_x: p.toolbar_x,
             toolbar_y: p.toolbar_y,
@@ -827,6 +833,12 @@ impl PrefsDto {
         };
         p.voice_selection_rewrite = self.voice_selection_rewrite;
         p.auto_update = self.auto_update;
+        p.update_channel = match self.update_channel.trim() {
+            "beta" => "beta".to_string(),
+            "stable" => "stable".to_string(),
+            _ => p.update_channel,
+        };
+        p.onboarding_completed = self.onboarding_completed;
         p.show_toolbar = self.show_toolbar;
         p.toolbar_x = self.toolbar_x;
         p.toolbar_y = self.toolbar_y;
@@ -2850,6 +2862,46 @@ pub fn handle_settings_rpc(core: &Arc<ServiceCore>, action: &str, payload: &str)
             };
             vc.subtitle_toggle(core);
             ok_json(&serde_json::json!({ "active": vc.subtitle_is_active() }))
+        }
+
+        "repair_ime" => {
+            // 热修复输入法状态：清理卡住会话、重同步全局热键与语音钩子、校验核心 TSF 动态库完整性
+            if let Ok(mut sessions) = core.sessions.lock() {
+                sessions.clear();
+            }
+            let prefs = core.snapshot_prefs();
+            if let Some(vc) = crate::VOICE_CTRL.get() {
+                vc.sync_hook_from_prefs(&prefs);
+                vc.sync_floating_bar_prefs(&prefs);
+            }
+            crate::request_sync_global_hotkeys();
+            crate::sync_global_toolbar();
+            let exe_dir = std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+                .unwrap_or_else(|| PathBuf::from("."));
+            let tsf_present = exe_dir.join("tj_win_tsf.dll").exists();
+            ok_json(&serde_json::json!({
+                "repaired": true,
+                "tsf_present": tsf_present
+            }))
+        }
+
+        "restart_service" => {
+            // 优雅重启核心服务：先拉起带 --wait-restart 的新进程，再延迟投递 WM_APP_SHUTDOWN 让新进程无感接管
+            let Ok(exe) = std::env::current_exe() else {
+                return err_json("无法定位核心服务程序");
+            };
+            let _ = core.userdb.read().map(|u| u.save());
+            core.typing_stats.flush();
+            if let Err(e) = std::process::Command::new(&exe).arg("--wait-restart").spawn() {
+                return err_json(&format!("启动新服务失败：{e}"));
+            }
+            std::thread::spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(160));
+                crate::request_graceful_shutdown();
+            });
+            ok_json(&serde_json::json!({ "restarting": true }))
         }
 
         _ => err_json(format!("未知操作：{action}")),

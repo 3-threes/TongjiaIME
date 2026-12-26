@@ -220,6 +220,66 @@ fn to_wide(s: &str) -> Vec<u16> {
     OsStr::new(s).encode_wide().chain(Some(0)).collect()
 }
 
+/// TSF 断线自动拉起核心服务的崩溃退避保护：60 秒内最多拉起 4 次，超限进入 30 秒冷静期，避免死循环拉起占满 CPU。
+struct ServiceSpawnGuard {
+    window_start: Option<Instant>,
+    attempts: u8,
+    cooldown_until: Option<Instant>,
+}
+
+impl ServiceSpawnGuard {
+    const WINDOW: std::time::Duration = std::time::Duration::from_secs(60);
+    const MAX_ATTEMPTS: u8 = 4;
+    const TRIP_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(30);
+
+    fn new() -> Self {
+        Self {
+            window_start: None,
+            attempts: 0,
+            cooldown_until: None,
+        }
+    }
+
+    fn reset(&mut self) {
+        self.window_start = None;
+        self.attempts = 0;
+        self.cooldown_until = None;
+    }
+
+    fn allow_spawn(&mut self, now: Instant) -> bool {
+        if let Some(until) = self.cooldown_until {
+            if now < until {
+                return false;
+            }
+            self.cooldown_until = None;
+            self.window_start = None;
+            self.attempts = 0;
+        }
+        match self.window_start {
+            Some(start) if now.saturating_duration_since(start) < Self::WINDOW => {}
+            _ => {
+                self.window_start = Some(now);
+                self.attempts = 0;
+            }
+        }
+        if self.attempts >= Self::MAX_ATTEMPTS {
+            self.cooldown_until = Some(now + Self::TRIP_COOLDOWN);
+            return false;
+        }
+        self.attempts += 1;
+        true
+    }
+
+    fn retry_delay(&self) -> std::time::Duration {
+        match self.attempts {
+            0 | 1 => std::time::Duration::from_millis(500),
+            2 => std::time::Duration::from_millis(1_500),
+            3 => std::time::Duration::from_secs(4),
+            _ => std::time::Duration::from_secs(10),
+        }
+    }
+}
+
 struct InnerState {
     thread_mgr: Option<ITfThreadMgr>,
     client_id: u32,
@@ -232,6 +292,7 @@ struct InnerState {
     session_id: u64,
     pipe: Option<PipeClient>,
     pipe_retry_after: Option<Instant>,
+    spawn_guard: ServiceSpawnGuard,
     pending_keys: Option<input_queue::Pending>,
     chinese_mode: bool,
     chinese_punctuation: bool,
@@ -476,9 +537,11 @@ fn ensure_pipe(st: &mut InnerState, in_game: bool) {
         if let Ok(c) = PipeClient::connect(PIPE_NAME, timeout_ms) {
             st.pipe = Some(c);
             st.pipe_retry_after = None;
+            st.spawn_guard.reset();
         } else if let Some(dir) = module_dir() {
+            let now = Instant::now();
             let svc = dir.join("tj-win-svc.exe");
-            if svc.exists() {
+            if svc.exists() && st.spawn_guard.allow_spawn(now) {
                 let _ = spawn_service_detached(&svc);
                 let tries = if in_game { 3 } else { 10 };
                 for _ in 0..tries {
@@ -486,12 +549,13 @@ fn ensure_pipe(st: &mut InnerState, in_game: bool) {
                     if let Ok(c) = PipeClient::connect(PIPE_NAME, timeout_ms) {
                         st.pipe = Some(c);
                         st.pipe_retry_after = None;
+                        st.spawn_guard.reset();
                         break;
                     }
                 }
             }
             if st.pipe.is_none() {
-                st.pipe_retry_after = Some(Instant::now() + std::time::Duration::from_millis(500));
+                st.pipe_retry_after = Some(Instant::now() + st.spawn_guard.retry_delay());
             }
         }
     }
@@ -874,6 +938,7 @@ impl TongjiaTextService {
                     | u64::from(NEXT_SESSION_ID.fetch_add(1, Ordering::Relaxed)),
                 pipe: None,
                 pipe_retry_after: None,
+                spawn_guard: ServiceSpawnGuard::new(),
                 pending_keys: None,
                 chinese_mode: true,
                 chinese_punctuation: true,
@@ -3320,5 +3385,23 @@ mod bare_learning_tests {
         assert_eq!(bare_learning_token("1380013".into(), false), None);
         // 带提示状态的任何串都不学（哪怕长度达标）
         assert_eq!(bare_learning_token("13800138000".into(), true), None);
+    }
+
+    #[test]
+    fn spawn_guard_throttles_after_burst_and_resets_on_connect() {
+        let mut g = super::ServiceSpawnGuard::new();
+        let t0 = std::time::Instant::now();
+        assert!(g.allow_spawn(t0));
+        assert!(g.allow_spawn(t0 + std::time::Duration::from_secs(1)));
+        assert!(g.allow_spawn(t0 + std::time::Duration::from_secs(2)));
+        assert!(g.allow_spawn(t0 + std::time::Duration::from_secs(3)));
+        // 第 5 次在 60 秒窗口内触发熔断冷静期
+        assert!(!g.allow_spawn(t0 + std::time::Duration::from_secs(4)));
+        assert!(!g.allow_spawn(t0 + std::time::Duration::from_secs(20)));
+        // 超过 30 秒冷静期后自动恢复
+        assert!(g.allow_spawn(t0 + std::time::Duration::from_secs(40)));
+        // 成功连上后立即重置
+        g.reset();
+        assert!(g.allow_spawn(t0 + std::time::Duration::from_secs(41)));
     }
 }
