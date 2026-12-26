@@ -1,0 +1,458 @@
+  /* ================= 三层语义 Design Tokens ================= */
+  :root {
+    --font-sans: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+    --font-mono: "Cascadia Mono", "Consolas", "SFMono-Regular", monospace;
+
+    /* 默认浅色表面（悬浮圆角侧栏 · 浅紫不规律水彩抹开晕染） */
+    --bg-sidebar:
+      radial-gradient(96% 42% at 78% 11%, rgba(164, 142, 244, 0.22) 0%, transparent 72%),
+      radial-gradient(112% 34% at 14% 46%, rgba(182, 160, 248, 0.20) 0%, transparent 74%),
+      radial-gradient(88% 40% at 86% 74%, rgba(152, 132, 238, 0.17) 0%, transparent 70%),
+      radial-gradient(92% 30% at 24% 96%, rgba(192, 174, 250, 0.16) 0%, transparent 72%),
+      linear-gradient(172deg, #F7F5FE 0%, #F2EEFC 55%, #F6F3FD 100%);
+    --sidebar-glow-rgb: 112, 78, 232;
+    --sidebar-text: #2F284A;
+    --sidebar-text-hover: #17122B;
+    --sidebar-muted: #585075;
+    --sidebar-hover: rgba(112, 86, 224, 0.085);
+    --bg-canvas: #F5F6FA;
+    --bg-sheet: #F8F9FC;
+    --bg-card: #FFFFFF;
+    --bg-card-subtle: #F9FAFC;
+    --bg-hover: rgba(20, 22, 34, 0.045);
+    --bg-active-row: rgba(20, 22, 34, 0.065);
+    --bg-input: #FFFFFF;
+    --bg-input-muted: #EFF1F6;
+    --bg-seg-track: #ECEEF4;
+    --bg-seg-thumb: #FFFFFF;
+    --bg-toggle-off: #D6D9E2;
+    --bg-kbd: #F3F4F8;
+    --bg-modal-mask: rgba(15, 18, 28, 0.32);
+
+    --border-sidebar: rgba(126, 102, 228, 0.11);
+    --border-card: rgba(20, 22, 34, 0.07);
+    --border-divider: rgba(20, 22, 34, 0.055);
+    --border-control: rgba(20, 22, 34, 0.12);
+    --border-control-hover: rgba(20, 22, 34, 0.22);
+
+    --text-primary: #1B1D26;
+    --text-secondary: #565C6E;
+    --text-muted: #666C7E;
+    --text-on-accent: #FFFFFF;
+
+    /* 多层物理阴影层级系统（冷墨中性基底 + 1px 接触环 + 顶部受光棱 + 几何衰减漫射层） */
+    --shadow-rgb: 18, 22, 38;
+    --shadow-e1:
+      0 0 0 0.5px rgba(var(--shadow-rgb), 0.06),
+      0 1px 1px -0.5px rgba(var(--shadow-rgb), 0.08),
+      0 2px 4px -1px rgba(var(--shadow-rgb), 0.10);
+    --shadow-e2:
+      0 0 0 1px var(--border-card),
+      inset 0 1px 0 rgba(255, 255, 255, 0.72),
+      0 1px 1px -0.5px rgba(var(--shadow-rgb), 0.035),
+      0 3px 4px -1.5px rgba(var(--shadow-rgb), 0.035),
+      0 6px 8px -3px rgba(var(--shadow-rgb), 0.028);
+    --shadow-e3:
+      0 0 0 1px var(--border-card),
+      inset 0 1px 0 rgba(255, 255, 255, 0.80),
+      0 1px 1px -0.5px rgba(var(--shadow-rgb), 0.04),
+      0 3px 4px -1.5px rgba(var(--shadow-rgb), 0.045),
+      0 7px 10px -3.5px rgba(var(--shadow-rgb), 0.045),
+      0 14px 20px -7px rgba(var(--shadow-rgb), 0.038);
+    --shadow-e4:
+      0 0 0 1px rgba(var(--shadow-rgb), 0.07),
+      inset 0 1px 0 rgba(255, 255, 255, 0.85),
+      0 1px 2px -0.5px rgba(var(--shadow-rgb), 0.04),
+      0 4px 6px -2px rgba(var(--shadow-rgb), 0.045),
+      0 10px 14px -5px rgba(var(--shadow-rgb), 0.05),
+      0 20px 28px -10px rgba(var(--shadow-rgb), 0.055),
+      0 36px 48px -16px rgba(var(--shadow-rgb), 0.045);
+    --shadow-e5:
+      0 0 0 1px rgba(var(--shadow-rgb), 0.09),
+      0 2px 3px -1px rgba(var(--shadow-rgb), 0.06),
+      0 6px 10px -3px rgba(var(--shadow-rgb), 0.07),
+      0 14px 22px -6px rgba(var(--shadow-rgb), 0.08),
+      0 28px 42px -12px rgba(var(--shadow-rgb), 0.09),
+      0 48px 68px -20px rgba(var(--shadow-rgb), 0.07);
+
+    /* 语义别名（默认阴影配置） */
+    --shadow-thumb: var(--shadow-e1);
+    --shadow-card: var(--shadow-e2);
+    --shadow-card-hover: var(--shadow-e3);
+    --shadow-sidebar:
+      0 0 0 1px var(--border-sidebar),
+      inset 0 1px 0 rgba(255, 255, 255, 0.78),
+      0 1px 2px -0.5px rgba(48, 34, 112, 0.03),
+      0 4px 8px -2px rgba(48, 34, 112, 0.035),
+      0 12px 20px -6px rgba(48, 34, 112, 0.045);
+    --shadow-popover: var(--shadow-e4);
+    --shadow-toast: var(--shadow-e5);
+
+    --toast-bg: rgba(252, 251, 250, 0.94);
+    --toast-text: #1F222E;
+    --toast-border: rgba(20, 22, 34, 0.08);
+    --danger: #B42318;
+    --danger-soft: rgba(180, 35, 24, 0.085);
+
+    /* 默认强调色 0: 桐家紫（与实时输入法候选窗 #A187E2 100% 同源） */
+    --accent: #A187E2;
+    --accent-hover: #8E74D8;
+    --accent-fg: #FFFFFF;
+    --accent-ctrl: #A187E2;
+    --accent-soft: rgba(161, 135, 226, 0.14);
+    --accent-soft-hover: rgba(161, 135, 226, 0.20);
+    --accent-text: #7C5FD4;
+    --accent-ring: rgba(161, 135, 226, 0.25);
+    --nav-active-bg: #A187E2;
+    --stage-bg:
+      radial-gradient(90% 110% at 15% 15%, rgba(161, 135, 226, 0.24) 0%, transparent 65%),
+      radial-gradient(80% 100% at 88% 85%, rgba(183, 167, 245, 0.18) 0%, transparent 65%),
+      linear-gradient(135deg, #F3EFFF 0%, #F7F4FF 55%, #F1F3FE 100%);
+
+    --radius-card: 12px;
+    --radius-ctrl: 8px;
+    --radius-sm: 6px;
+    --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  /* 强调色方案：1 浅粉 / 2 玫红 / 3 青色 / 4 曜石灰（100% 同步实时输入法候选窗 RGB） */
+  :root[data-accent="1"] {
+    --bg-sidebar:
+      radial-gradient(96% 42% at 78% 12%, rgba(242, 162, 188, 0.24) 0%, transparent 72%),
+      radial-gradient(110% 34% at 14% 48%, rgba(250, 214, 226, 0.26) 0%, transparent 74%),
+      radial-gradient(88% 40% at 84% 78%, rgba(242, 162, 188, 0.16) 0%, transparent 70%),
+      linear-gradient(172deg, #FFF7FA 0%, #FDF1F6 55%, #FFF6FA 100%);
+    --sidebar-glow-rgb: 242, 162, 188;
+    --border-sidebar: rgba(242, 162, 188, 0.20);
+    --sidebar-hover: rgba(242, 162, 188, 0.14);
+    --accent: #FAD6E2;
+    --accent-hover: #F5C2D4;
+    --accent-fg: #7A2342;
+    --accent-ctrl: #F2A2BC;
+    --accent-soft: rgba(250, 214, 226, 0.56);
+    --accent-soft-hover: rgba(242, 162, 188, 0.30);
+    --accent-text: #9C3E60;
+    --accent-ring: rgba(242, 162, 188, 0.32);
+    --nav-active-bg: #FAD6E2;
+    --stage-bg:
+      radial-gradient(90% 110% at 15% 15%, rgba(242, 162, 188, 0.34) 0%, transparent 65%),
+      radial-gradient(80% 100% at 88% 85%, rgba(250, 214, 226, 0.28) 0%, transparent 65%),
+      linear-gradient(135deg, #FFF2F6 0%, #FDECF2 55%, #FAF2F8 100%);
+  }
+  :root[data-accent="2"] {
+    --bg-sidebar:
+      radial-gradient(96% 42% at 76% 12%, rgba(208, 84, 122, 0.18) 0%, transparent 72%),
+      radial-gradient(110% 34% at 14% 48%, rgba(224, 134, 164, 0.18) 0%, transparent 74%),
+      radial-gradient(88% 40% at 84% 78%, rgba(208, 84, 122, 0.14) 0%, transparent 70%),
+      linear-gradient(172deg, #FCF3F7 0%, #F8ECF2 55%, #FBF3F7 100%);
+    --sidebar-glow-rgb: 208, 84, 122;
+    --border-sidebar: rgba(208, 84, 122, 0.14);
+    --sidebar-hover: rgba(208, 84, 122, 0.09);
+    --accent: #D0547A;
+    --accent-hover: #C0446A;
+    --accent-fg: #FFFFFF;
+    --accent-ctrl: #D0547A;
+    --accent-soft: rgba(208, 84, 122, 0.13);
+    --accent-soft-hover: rgba(208, 84, 122, 0.19);
+    --accent-text: #B83E64;
+    --accent-ring: rgba(208, 84, 122, 0.25);
+    --nav-active-bg: #D0547A;
+    --stage-bg:
+      radial-gradient(90% 110% at 15% 15%, rgba(208, 84, 122, 0.24) 0%, transparent 65%),
+      radial-gradient(80% 100% at 88% 85%, rgba(230, 144, 178, 0.18) 0%, transparent 65%),
+      linear-gradient(135deg, #FCEEF3 0%, #FAE8EF 55%, #F6EEF6 100%);
+  }
+  :root[data-accent="3"] {
+    --bg-sidebar:
+      radial-gradient(96% 42% at 78% 12%, rgba(31, 168, 154, 0.20) 0%, transparent 72%),
+      radial-gradient(110% 34% at 14% 48%, rgba(92, 206, 200, 0.18) 0%, transparent 74%),
+      radial-gradient(88% 40% at 84% 78%, rgba(31, 168, 154, 0.14) 0%, transparent 70%),
+      linear-gradient(172deg, #EEFBF9 0%, #E7F6FA 55%, #EFF9FC 100%);
+    --sidebar-glow-rgb: 31, 168, 154;
+    --border-sidebar: rgba(31, 168, 154, 0.14);
+    --sidebar-hover: rgba(31, 168, 154, 0.09);
+    --accent: #1FA89A;
+    --accent-hover: #169286;
+    --accent-fg: #FFFFFF;
+    --accent-ctrl: #1FA89A;
+    --accent-soft: rgba(31, 168, 154, 0.13);
+    --accent-soft-hover: rgba(31, 168, 154, 0.18);
+    --accent-text: #14857A;
+    --accent-ring: rgba(31, 168, 154, 0.24);
+    --nav-active-bg: #1FA89A;
+    --stage-bg:
+      radial-gradient(90% 110% at 15% 15%, rgba(31, 168, 154, 0.24) 0%, transparent 65%),
+      radial-gradient(80% 100% at 88% 85%, rgba(72, 196, 188, 0.16) 0%, transparent 65%),
+      linear-gradient(135deg, #E4F6F4 0%, #ECF8F7 55%, #EBF4FA 100%);
+  }
+  :root[data-accent="4"] {
+    --bg-sidebar:
+      radial-gradient(96% 42% at 78% 12%, rgba(132, 146, 178, 0.18) 0%, transparent 72%),
+      radial-gradient(110% 34% at 14% 48%, rgba(154, 166, 194, 0.16) 0%, transparent 74%),
+      radial-gradient(88% 40% at 84% 78%, rgba(126, 138, 168, 0.13) 0%, transparent 70%),
+      linear-gradient(172deg, #F3F5F9 0%, #ECEFF5 55%, #F2F4F8 100%);
+    --sidebar-glow-rgb: 46, 50, 64;
+    --border-sidebar: rgba(46, 50, 64, 0.10);
+    --sidebar-hover: rgba(46, 50, 64, 0.07);
+    --accent: #2E3240;
+    --accent-hover: #20232E;
+    --accent-fg: #FFFFFF;
+    --accent-ctrl: #2E3240;
+    --accent-soft: rgba(46, 50, 64, 0.10);
+    --accent-soft-hover: rgba(46, 50, 64, 0.15);
+    --accent-text: #20232E;
+    --accent-ring: rgba(46, 50, 64, 0.20);
+    --nav-active-bg: #2E3240;
+    --stage-bg:
+      radial-gradient(90% 110% at 15% 15%, rgba(92, 102, 128, 0.16) 0%, transparent 65%),
+      linear-gradient(135deg, #ECEEF3 0%, #F2F3F7 55%, #ECEEF4 100%);
+  }
+
+  /* 深色模式 */
+  :root[data-theme="dark"] {
+    --bg-sidebar:
+      radial-gradient(96% 42% at 78% 11%, rgba(134, 102, 242, 0.18) 0%, transparent 72%),
+      radial-gradient(112% 34% at 14% 48%, rgba(110, 78, 224, 0.16) 0%, transparent 74%),
+      radial-gradient(88% 40% at 86% 78%, rgba(146, 112, 248, 0.14) 0%, transparent 70%),
+      linear-gradient(172deg, #1E1B2F 0%, #1B182A 55%, #1E1B2D 100%);
+    --sidebar-glow-rgb: 158, 132, 252;
+    --sidebar-text: rgba(240, 242, 250, 0.84);
+    --sidebar-text-hover: #FFFFFF;
+    --sidebar-muted: rgba(212, 218, 238, 0.68);
+    --sidebar-hover: rgba(255, 255, 255, 0.08);
+    --bg-canvas: #181921;
+    --bg-sheet: #1E202B;
+    --bg-card: #222430;
+    --bg-card-subtle: #1E202B;
+    --bg-hover: rgba(255, 255, 255, 0.05);
+    --bg-active-row: rgba(255, 255, 255, 0.08);
+    --bg-input: #1A1C26;
+    --bg-input-muted: #282B38;
+    --bg-seg-track: #161720;
+    --bg-seg-thumb: #313444;
+    --bg-toggle-off: #414558;
+    --bg-kbd: #2B2E3D;
+    --bg-modal-mask: rgba(0, 0, 0, 0.56);
+
+    --border-sidebar: rgba(255, 255, 255, 0.075);
+    --border-card: rgba(255, 255, 255, 0.065);
+    --border-divider: rgba(255, 255, 255, 0.06);
+    --border-control: rgba(255, 255, 255, 0.12);
+    --border-control-hover: rgba(255, 255, 255, 0.22);
+
+    --text-primary: #F1F2F7;
+    --text-secondary: #AAB0C2;
+    --text-muted: #8E95A8;
+
+    /* 深色模式多层阴影（深黑闭塞影 + 外环微边 + 顶部 1px 受光高光棱线） */
+    --shadow-rgb: 0, 0, 0;
+    --shadow-e1:
+      0 0 0 0.5px rgba(255, 255, 255, 0.09),
+      inset 0 1px 0 rgba(255, 255, 255, 0.08),
+      0 1px 2px rgba(0, 0, 0, 0.36),
+      0 3px 6px -1px rgba(0, 0, 0, 0.30);
+    --shadow-e2:
+      0 0 0 1px var(--border-card),
+      inset 0 1px 0 rgba(255, 255, 255, 0.045),
+      0 1px 2px rgba(0, 0, 0, 0.24),
+      0 4px 8px -2px rgba(0, 0, 0, 0.20);
+    --shadow-e3:
+      0 0 0 1px rgba(255, 255, 255, 0.085),
+      inset 0 1px 0 rgba(255, 255, 255, 0.07),
+      0 2px 4px -1px rgba(0, 0, 0, 0.28),
+      0 8px 16px -4px rgba(0, 0, 0, 0.28),
+      0 16px 28px -8px rgba(0, 0, 0, 0.24);
+    --shadow-e4:
+      0 0 0 1px rgba(255, 255, 255, 0.10),
+      inset 0 1px 0 rgba(255, 255, 255, 0.09),
+      0 2px 4px -1px rgba(0, 0, 0, 0.32),
+      0 8px 14px -4px rgba(0, 0, 0, 0.34),
+      0 18px 32px -8px rgba(0, 0, 0, 0.36),
+      0 34px 56px -16px rgba(0, 0, 0, 0.32);
+    --shadow-e5:
+      0 0 0 1px rgba(255, 255, 255, 0.12),
+      inset 0 1px 0 rgba(255, 255, 255, 0.10),
+      0 4px 8px -2px rgba(0, 0, 0, 0.36),
+      0 14px 24px -6px rgba(0, 0, 0, 0.38),
+      0 28px 48px -12px rgba(0, 0, 0, 0.42),
+      0 48px 76px -20px rgba(0, 0, 0, 0.38);
+
+    --shadow-thumb: var(--shadow-e1);
+    --shadow-card: var(--shadow-e2);
+    --shadow-card-hover: var(--shadow-e3);
+    --shadow-sidebar:
+      0 0 0 1px var(--border-sidebar),
+      inset 0 1px 0 rgba(255, 255, 255, 0.06),
+      0 2px 6px -1px rgba(0, 0, 0, 0.26),
+      0 10px 22px -6px rgba(0, 0, 0, 0.32);
+    --shadow-popover: var(--shadow-e4);
+    --shadow-toast: var(--shadow-e5);
+
+    --toast-bg: rgba(249, 248, 246, 0.95);
+    --toast-text: #1F222E;
+    --toast-border: rgba(255, 255, 255, 0.36);
+    --danger: #FF8E99;
+    --danger-soft: rgba(242, 100, 112, 0.13);
+
+    --accent: #A187E2;
+    --accent-hover: #B29BEA;
+    --accent-fg: #FFFFFF;
+    --accent-ctrl: #A187E2;
+    --accent-soft: rgba(161, 135, 226, 0.20);
+    --accent-soft-hover: rgba(161, 135, 226, 0.28);
+    --accent-text: #C4B3F8;
+    --accent-ring: rgba(161, 135, 226, 0.30);
+    --nav-active-bg: #A187E2;
+    --stage-bg:
+      radial-gradient(90% 110% at 15% 15%, rgba(161, 135, 226, 0.22) 0%, transparent 65%),
+      linear-gradient(135deg, #211F32 0%, #1E202E 55%, #1D2130 100%);
+  }
+  :root[data-theme="dark"][data-accent="1"] {
+    --bg-sidebar:
+      radial-gradient(96% 42% at 78% 12%, rgba(236, 162, 188, 0.16) 0%, transparent 72%),
+      radial-gradient(112% 34% at 14% 48%, rgba(188, 114, 172, 0.14) 0%, transparent 74%),
+      radial-gradient(88% 40% at 84% 78%, rgba(236, 162, 188, 0.12) 0%, transparent 70%),
+      linear-gradient(172deg, #271E26 0%, #231B24 55%, #261D26 100%);
+    --sidebar-glow-rgb: 236, 162, 188;
+    --accent: #EAA4BC;
+    --accent-hover: #F2B5CA;
+    --accent-fg: #3A1121;
+    --accent-ctrl: #ECA2BC;
+    --accent-soft: rgba(236, 162, 188, 0.20);
+    --accent-soft-hover: rgba(236, 162, 188, 0.28);
+    --accent-text: #F6BAD0;
+    --accent-ring: rgba(236, 162, 188, 0.30);
+    --nav-active-bg: #EAA4BC;
+    --stage-bg:
+      radial-gradient(90% 110% at 15% 15%, rgba(236, 162, 188, 0.22) 0%, transparent 65%),
+      linear-gradient(135deg, #2B2028 0%, #241F27 55%, #23202A 100%);
+  }
+  :root[data-theme="dark"][data-accent="2"] {
+    --bg-sidebar:
+      radial-gradient(96% 42% at 78% 12%, rgba(208, 84, 122, 0.17) 0%, transparent 72%),
+      radial-gradient(112% 34% at 14% 48%, rgba(166, 82, 152, 0.14) 0%, transparent 74%),
+      radial-gradient(88% 40% at 84% 78%, rgba(208, 84, 122, 0.12) 0%, transparent 70%),
+      linear-gradient(172deg, #281C24 0%, #231922 55%, #261B24 100%);
+    --sidebar-glow-rgb: 208, 84, 122;
+    --accent: #D0547A;
+    --accent-hover: #DC6489;
+    --accent-fg: #FFFFFF;
+    --accent-ctrl: #D0547A;
+    --accent-soft: rgba(208, 84, 122, 0.20);
+    --accent-soft-hover: rgba(208, 84, 122, 0.26);
+    --accent-text: #F59AB7;
+    --accent-ring: rgba(208, 84, 122, 0.30);
+    --nav-active-bg: #D0547A;
+    --stage-bg:
+      radial-gradient(90% 110% at 15% 15%, rgba(208, 84, 122, 0.22) 0%, transparent 65%),
+      linear-gradient(135deg, #2A1E26 0%, #241F27 55%, #23202B 100%);
+  }
+  :root[data-theme="dark"][data-accent="3"] {
+    --bg-sidebar:
+      radial-gradient(96% 42% at 78% 12%, rgba(31, 168, 154, 0.18) 0%, transparent 72%),
+      radial-gradient(112% 34% at 14% 48%, rgba(62, 146, 206, 0.14) 0%, transparent 74%),
+      radial-gradient(88% 40% at 84% 78%, rgba(31, 168, 154, 0.12) 0%, transparent 70%),
+      linear-gradient(172deg, #16252A 0%, #152128 55%, #16242A 100%);
+    --sidebar-glow-rgb: 31, 168, 154;
+    --accent: #1FA89A;
+    --accent-hover: #27B9AA;
+    --accent-fg: #FFFFFF;
+    --accent-ctrl: #1FA89A;
+    --accent-soft: rgba(31, 168, 154, 0.20);
+    --accent-soft-hover: rgba(31, 168, 154, 0.26);
+    --accent-text: #6EE0D4;
+    --accent-ring: rgba(31, 168, 154, 0.30);
+    --nav-active-bg: #1FA89A;
+    --stage-bg:
+      radial-gradient(90% 110% at 15% 15%, rgba(31, 168, 154, 0.20) 0%, transparent 65%),
+      linear-gradient(135deg, #18282B 0%, #1B252A 55%, #1A242D 100%);
+  }
+  :root[data-theme="dark"][data-accent="4"] {
+    --bg-sidebar:
+      radial-gradient(96% 42% at 78% 12%, rgba(122, 136, 174, 0.14) 0%, transparent 72%),
+      radial-gradient(112% 34% at 14% 48%, rgba(108, 122, 158, 0.12) 0%, transparent 74%),
+      radial-gradient(88% 40% at 84% 78%, rgba(118, 130, 166, 0.10) 0%, transparent 70%),
+      linear-gradient(172deg, #1F222D 0%, #1C1E28 55%, #1E212B 100%);
+    --sidebar-glow-rgb: 114, 122, 146;
+    --accent: #727A92;
+    --accent-hover: #848DA8;
+    --accent-fg: #FFFFFF;
+    --accent-ctrl: #727A92;
+    --accent-soft: rgba(114, 122, 146, 0.22);
+    --accent-soft-hover: rgba(114, 122, 146, 0.28);
+    --accent-text: #D7DCEB;
+    --accent-ring: rgba(114, 122, 146, 0.30);
+    --nav-active-bg: #5C647C;
+    --stage-bg:
+      radial-gradient(90% 110% at 15% 15%, rgba(120, 130, 164, 0.18) 0%, transparent 65%),
+      linear-gradient(135deg, #21242F 0%, #1E202A 55%, #1D1F28 100%);
+  }
+
+  /* ================= 基础重置 ================= */
+  *, *::before, *::after {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+  }
+
+  button, input, textarea {
+    font-family: inherit;
+    font-size: inherit;
+    color: inherit;
+    outline: none;
+  }
+
+  input, textarea {
+    user-select: text;
+  }
+
+  /* 全局精致微滚动条（无箭头、透明轨、浮空圆角细条） */
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  *::-webkit-scrollbar-button {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+  *::-webkit-scrollbar-track,
+  *::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  *::-webkit-scrollbar-thumb {
+    background-color: rgba(114, 120, 142, 0.24);
+    border-radius: 999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+    min-height: 36px;
+  }
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: rgba(114, 120, 142, 0.44);
+  }
+  *::-webkit-scrollbar-thumb:active {
+    background-color: rgba(114, 120, 142, 0.58);
+  }
+  :root[data-theme="dark"] *::-webkit-scrollbar-thumb {
+    background-color: rgba(208, 214, 236, 0.18);
+  }
+  :root[data-theme="dark"] *::-webkit-scrollbar-thumb:hover {
+    background-color: rgba(208, 214, 236, 0.34);
+  }
+  :root[data-theme="dark"] *::-webkit-scrollbar-thumb:active {
+    background-color: rgba(208, 214, 236, 0.46);
+  }
+

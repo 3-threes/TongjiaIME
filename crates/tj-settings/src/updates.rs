@@ -858,7 +858,7 @@ mod tests {
         assert_eq!(plan.mirrors[0].host, "github.com");
         assert_eq!(
             plan.mirrors[0].path,
-            "/3threes/TongjiaIME/releases/download/v1.0.1/TongjiaIME-Setup-1.0.1-x64.exe"
+            "/3-threes/TongjiaIME/releases/download/v1.0.1/TongjiaIME-Setup-1.0.1-x64.exe"
         );
         assert!(check_with("1.0.0", "full", SOURCES, |_, _| None).is_none());
         assert!(evaluate(&vec![b' '; LIMIT + 1], "1.0.0", "full").is_none());
@@ -872,7 +872,7 @@ mod tests {
             if host != "raw.githubusercontent.com" {
                 return None;
             }
-            assert_eq!(path, "/3threes/TongjiaIME/main/updates/windows-x64.json");
+            assert_eq!(path, "/3-threes/TongjiaIME/main/updates/windows-x64.json");
             Some(feed(json!([])))
         })
         .unwrap();

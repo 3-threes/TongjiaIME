@@ -4,13 +4,13 @@ use std::time::{Duration, Instant};
 
 /// 只在有模型时运行一个回收线程。预热、实时预览和最终转写共用同一次加载。
 /// 调用方在锁内取得模型引用，在锁外执行耗时的推理。
-pub(super) struct IdleCache<T> {
+pub(crate) struct IdleCache<T> {
     state: Arc<Mutex<Option<(Option<Arc<T>>, Instant)>>>,
     timeout: Duration,
 }
 
 impl<T: Send + Sync + 'static> IdleCache<T> {
-    pub(super) fn new(timeout: Duration) -> Self {
+    pub(crate) fn new(timeout: Duration) -> Self {
         Self {
             state: Arc::default(),
             timeout,
@@ -18,14 +18,14 @@ impl<T: Send + Sync + 'static> IdleCache<T> {
     }
 
     /// 预览只借用已经就绪的模型，冷启动或切换模型时直接跳过这一帧。
-    pub(super) fn try_cached(&self) -> Option<Arc<T>> {
+    pub(crate) fn try_cached(&self) -> Option<Arc<T>> {
         let mut guard = self.state.try_lock().ok()?;
         let (value, used) = guard.as_mut()?;
         *used = Instant::now();
         value.clone()
     }
 
-    pub(super) fn access<R>(&self, f: impl FnOnce(&mut Option<Arc<T>>) -> R) -> R {
+    pub(crate) fn access<R>(&self, f: impl FnOnce(&mut Option<Arc<T>>) -> R) -> R {
         let mut guard = self.state.lock().unwrap();
         let first = guard.is_none();
         let (models, used) = guard.get_or_insert_with(|| (None, Instant::now()));

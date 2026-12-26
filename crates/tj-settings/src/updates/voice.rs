@@ -7,6 +7,8 @@ const MODELS: &str = include_str!("../../../../updates/models.json");
 const MODEL_PREFIX_STANDARD: &str = "data/asr/x-asr/";
 const MODEL_PREFIX_LARGE: &str = "data/asr/qwen3-asr/";
 const LICENSE_PREFIX: &str = "data/model-licenses/voice/";
+const TRANSLATE_PREFIX: &str = "data/translate/";
+const TRANSLATE_LICENSE_PREFIX: &str = "data/model-licenses/translate/";
 const MAX_CONTENTS: u64 = 2048 * 1024 * 1024;
 
 #[derive(Deserialize)]
@@ -43,11 +45,7 @@ fn model_sources() -> Vec<Source> {
     list
 }
 
-fn package_for_tier(tier: &str) -> Option<(Package, Plan)> {
-    let pkg_name = match tier {
-        "large" => "voice-large",
-        _ => "voice",
-    };
+fn package_by_name(pkg_name: &str) -> Option<(Package, Plan)> {
     let catalog: Catalog = serde_json::from_str(MODELS).ok()?;
     let p = catalog.packages.into_iter().find(|p| p.name == pkg_name)?;
     let sources = model_sources();
@@ -63,6 +61,14 @@ fn package_for_tier(tier: &str) -> Option<(Package, Plan)> {
         size: p.size,
     };
     Some((p, Plan { release, mirrors }))
+}
+
+fn package_for_tier(tier: &str) -> Option<(Package, Plan)> {
+    let pkg_name = match tier {
+        "large" => "voice-large",
+        _ => "voice",
+    };
+    package_by_name(pkg_name)
 }
 
 #[cfg(test)]
@@ -101,13 +107,21 @@ fn extract(package: &Package, archive: &Path, dest: &Path) -> Option<()> {
             ("qwen3-asr", file)
         } else if let Some(file) = path.strip_prefix(MODEL_PREFIX_STANDARD) {
             ("x-asr", file)
+        } else if let Some(file) = path.strip_prefix(TRANSLATE_PREFIX) {
+            ("", file)
+        } else if let Some(file) = path.strip_prefix(TRANSLATE_LICENSE_PREFIX) {
+            ("licenses", file)
         } else {
             ("licenses", path.strip_prefix(LICENSE_PREFIX)?)
         };
         let rel_path = safe_rel_path(rel)?;
         let mut input = zip.by_name(path).ok()?;
         remaining = remaining.checked_sub(input.size())?;
-        let target_path = dest.join(dir).join(&rel_path);
+        let target_path = if dir.is_empty() {
+            dest.join(&rel_path)
+        } else {
+            dest.join(dir).join(&rel_path)
+        };
         let parent = target_path.parent()?;
         fs::create_dir_all(parent).ok()?;
         let mut file = OpenOptions::new()
@@ -248,6 +262,102 @@ pub(crate) fn install() -> String {
     install_with_payload("")
 }
 
+fn translate_dir_installed(root: &Path) -> bool {
+    let ok_sub = |sub: &str| {
+        let d = root.join(sub);
+        d.join("encoder_model_quantized.onnx").is_file()
+            && d.join("decoder_model_merged_quantized.onnx").is_file()
+            && d.join("tokenizer.json").is_file()
+            && d.join("config.json").is_file()
+    };
+    ok_sub("zh-en") && ok_sub("en-zh")
+}
+
+fn is_translate_installed() -> bool {
+    if let Some(pkg) = tj_ipc::translate_package_dir() {
+        if translate_dir_installed(&pkg) {
+            return true;
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        for anc in exe.ancestors().skip(1).take(4) {
+            if translate_dir_installed(&anc.join("data").join("translate")) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn install_translate_at(dest: &Path, mut plan: Plan, pack: &Package) -> Option<()> {
+    if translate_dir_installed(dest) {
+        return Some(());
+    }
+    let root = dest.parent()?;
+    fs::create_dir_all(root).ok()?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_nanos();
+    let stage = root.join(format!(".translate-{}-{now}", std::process::id()));
+    fs::create_dir(&stage).ok()?;
+    let result = (|| {
+        let sample = pack.sample_sha256.clone();
+        let n = SAMPLE.min(pack.size);
+        fastest_first(&mut plan.mirrors, move |src| {
+            let mut hasher = Sha256::new();
+            stream(src.host, &src.path, Request::Probe(n), |chunk| {
+                hasher.update(chunk);
+                Some(())
+            })
+            .is_some()
+                && format!("{:x}", hasher.finalize()) == sample
+        });
+        save(&plan, &stage, |src, write| {
+            stream(src.host, &src.path, Request::File, write)
+        })?;
+        let archive = stage.join(&pack.file);
+        extract(pack, &archive, &stage)?;
+        fs::remove_file(&archive).ok()?;
+        if dest.exists() {
+            let _ = fs::remove_dir_all(dest);
+        }
+        fs::rename(&stage, dest).ok()
+    })();
+    if result.is_none() {
+        let _ = fs::remove_dir_all(&stage);
+    }
+    result
+}
+
+pub(crate) fn translate_status() -> String {
+    let pkg = package_by_name("translate-zh-en").map(|(p, _)| p);
+    let mb = |sz: u64| ((sz as f64 / (1024.0 * 1024.0)).round()) as u64;
+    json!({
+        "ok": true,
+        "data": {
+            "installed": is_translate_installed(),
+            "available": pkg.is_some(),
+            "name": pkg
+                .as_ref()
+                .and_then(|p| p.display_name.as_deref())
+                .unwrap_or("OPUS-MT zh-en"),
+            "size_mb": pkg.as_ref().map(|p| mb(p.size)).unwrap_or(151),
+        }
+    })
+    .to_string()
+}
+
+pub(crate) fn install_translate() -> String {
+    let run = || -> Option<()> {
+        let _guard = DOWNLOAD.try_lock().ok()?;
+        PROGRESS.store(0, Ordering::Relaxed);
+        let (pack, plan) = package_by_name("translate-zh-en")?;
+        install_translate_at(&tj_ipc::translate_package_dir()?, plan, &pack)
+    };
+    json!({"ok": run().is_some()}).to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -260,7 +370,7 @@ mod tests {
             .starts_with("/NTZ-333/TongjiaIME-Models/-/releases/download/models-v1/"));
         assert!(plan.mirrors[1]
             .path
-            .starts_with("/3threes/TongjiaIME-Models/releases/download/models-v1/"));
+            .starts_with("/3-threes/TongjiaIME-Models/releases/download/models-v1/"));
         assert!(plan
             .mirrors
             .iter()
@@ -291,6 +401,24 @@ mod tests {
         assert_eq!(models[1]["available"], true);
     }
     #[test]
+    fn pinned_translate_package_is_exact_and_uses_both_repositories() {
+        let (pack, plan) = package_by_name("translate-zh-en").unwrap();
+        assert!(plan.mirrors.len() >= 2);
+        assert!(plan.mirrors[0]
+            .path
+            .ends_with("/download/models-v1/tongjia-translate-zh-en-v1.zip"));
+        assert_eq!(pack.files.len(), 12);
+        assert!(pack
+            .files
+            .contains_key("data/translate/zh-en/encoder_model_quantized.onnx"));
+        assert!(pack
+            .files
+            .contains_key("data/translate/en-zh/decoder_model_merged_quantized.onnx"));
+        let st: Value = serde_json::from_str(&translate_status()).unwrap();
+        assert_eq!(st["ok"], true);
+        assert_eq!(st["data"]["available"], true);
+    }
+    #[test]
     fn mismatched_archive_never_installs() {
         let temp = std::env::temp_dir().join(format!("tongjia-test-voice-{}", std::process::id()));
         fs::create_dir(&temp).unwrap();
@@ -319,5 +447,25 @@ mod tests {
         assert!(dest.join("licenses/xasr-LICENSE.txt").is_file());
         assert!(!dest.join(&pack.file).exists());
         fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    #[ignore = "downloads the public Qwen3-ASR-0.6B package into a disposable folder"]
+    fn live_voice_large_download() {
+        let (pack, plan) = package_for_tier("large").unwrap();
+        let dir = std::env::temp_dir()
+            .join(format!("tongjia-live-voice-large-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir(&dir).unwrap();
+        let dest = dir.join("voice");
+        let res = install_at_tier(&dest, "large", plan, &pack);
+        let ok = res.is_some()
+            && dest.join("qwen3-asr/encoder.int8.onnx").is_file()
+            && dest.join("qwen3-asr/decoder.int8.onnx").is_file()
+            && dest.join("qwen3-asr/conv_frontend.onnx").is_file()
+            && dest.join("qwen3-asr/tokenizer/vocab.json").is_file()
+            && dest.join("licenses/qwen3-asr-LICENSE.txt").is_file()
+            && !dest.join(&pack.file).exists();
+        let _ = fs::remove_dir_all(&dir);
+        assert!(ok, "live Qwen3-ASR-0.6B download/verify/extract failed");
     }
 }

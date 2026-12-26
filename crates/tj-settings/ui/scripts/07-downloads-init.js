@@ -1,0 +1,115 @@
+  async function startVoiceModelDownload(tier) {
+    if (state.voiceDownload) return;
+    const norm = tier === 'large' ? 'large' : 'standard';
+    const update = (label, pct) => {
+      state.voiceDownload = label;
+      state.voiceDownloadTier = label ? norm : '';
+      state.voiceDownloadPercent = pct || 0;
+      if (state.activeModal === 'voice_models') renderSheetModal();
+      const btn = $('#btnOpenVoiceModelModal');
+      if (btn && btn.tagName === 'BUTTON') {
+        btn.disabled = Boolean(label);
+        btn.textContent = label || '下载模型';
+      }
+    };
+    update('正在连接…', 8);
+    const timer = setInterval(async () => {
+      const res = await rpc('update_progress').catch(() => null);
+      if (state.voiceDownload && res?.percent > 0) {
+        update(res.percent === 99 ? '正在校验…' : `下载中 ${res.percent}%`, res.percent);
+      }
+    }, 800);
+    try {
+      const result = await rpc('download_voice_model', { tier: norm });
+      if (!result?.ok) throw new Error();
+      const status = await rpc('voice_status');
+      if (status?.ok && status.data) state.data.voice = status.data;
+      await savePrefs(pr => { pr.voice_local_model = norm; }, '');
+      const cat = getVoiceCatalogModels();
+      const name = norm === 'large' ? (cat.large.name || 'Qwen3-ASR-0.6B') : (cat.standard.name || 'X-ASR-zh-en');
+      showToast(`${name} 已就绪`);
+      if (state.activeModal === 'voice_models') {
+        state.activeModal = null;
+        renderSheetModal();
+      }
+    } catch {
+      showToast('语音模型未就绪，请检查网络和磁盘空间后重试');
+    } finally {
+      clearInterval(timer);
+      update('', 0);
+      render();
+    }
+  }
+
+  async function startTranslateModelDownload() {
+    if (state.translateDownload || state.voiceDownload) return;
+    const setLabel = (label) => {
+      state.translateDownload = label;
+      document.querySelectorAll('[data-dl-translate-model]').forEach(btn => {
+        btn.disabled = Boolean(label);
+        btn.textContent = label || '下载离线包';
+      });
+    };
+    setLabel('正在连接…');
+    const timer = setInterval(async () => {
+      const res = await rpc('update_progress').catch(() => null);
+      if (state.translateDownload && res?.percent > 0) {
+        setLabel(res.percent === 99 ? '正在校验…' : `下载中 ${res.percent}%`);
+      }
+    }, 800);
+    try {
+      const result = await rpc('download_translate_model');
+      if (!result?.ok) throw new Error();
+      const st = await rpc('translate_model_status').catch(() => null);
+      if (st?.ok && st.data) state.translateModel = st.data;
+      showToast('离线中英翻译包已就绪');
+    } catch {
+      showToast('离线翻译包未就绪，请检查网络和磁盘空间后重试');
+    } finally {
+      clearInterval(timer);
+      setLabel('');
+      render();
+    }
+  }
+
+  async function init() {
+    const res = await rpc('get_state');
+    if (res.ok && res.data) {
+      state.data = res.data;
+      rpc('voice_model_catalog').then(catRes => {
+        if (catRes && catRes.ok && catRes.data) {
+          state.voiceCatalog = catRes.data;
+          if (state.activeModal === 'voice_models') renderSheetModal();
+        }
+      }).catch(() => {});
+      rpc('translate_model_status').then(trRes => {
+        if (trRes && trRes.ok && trRes.data) {
+          state.translateModel = trRes.data;
+          if (state.tab === 'ai') render();
+        }
+      }).catch(() => {});
+      if (isWubiScheme(state.data.prefs.shuangpin)) {
+        state.lastWubi = state.data.prefs.shuangpin;
+      } else if (isCangjieScheme(state.data.prefs.shuangpin)) {
+        state.lastCangjie = state.data.prefs.shuangpin;
+      } else if (state.data.prefs.shuangpin !== 'full') {
+        state.lastShuangpin = state.data.prefs.shuangpin;
+      }
+      applyThemeTokens();
+      render();
+      if (isHost && state.data.prefs.auto_update) {
+        setTimeout(() => { if (state.data.prefs.auto_update) checkRelease(true); }, 550);
+      }
+    } else {
+      $('#pageContent').innerHTML = `
+        <div class="card">
+          <div class="empty-state" style="padding:48px 20px;">
+            ${escapeHtml(res.error || '无法连接到桐家输入法后台服务')}
+          </div>
+        </div>
+      `;
+    }
+  }
+
+  init();
+})();

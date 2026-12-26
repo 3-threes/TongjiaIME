@@ -110,7 +110,7 @@ def download(urls, pack, dest):
 def target(root, name):
     parts = PurePosixPath(name).parts
     if (len(parts) < 3 or parts[0] != 'data' or
-            parts[1] not in ('neural', 'asr', 'model-licenses') or
+            parts[1] not in ('neural', 'asr', 'translate', 'model-licenses') or
             any(not re.fullmatch(r'[a-zA-Z0-9_-][a-zA-Z0-9._-]*', p) for p in parts)):
         raise ValueError('invalid model path')
     path = root.joinpath(*parts)

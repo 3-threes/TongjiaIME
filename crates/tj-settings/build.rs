@@ -44,16 +44,62 @@ fn emit_build_version() {
 #[path = "../windows_version.rs"]
 mod windows_version;
 
+fn assemble_settings_ui(manifest_dir: &Path, out_dir: &Path) {
+    let ui_dir = manifest_dir.join("ui");
+    let template_path = ui_dir.join("template.html");
+    println!("cargo:rerun-if-changed=ui/template.html");
+    println!("cargo:rerun-if-changed=ui/styles");
+    println!("cargo:rerun-if-changed=ui/scripts");
+
+    let read_sorted_dir = |subdir: &str, ext: &str| -> String {
+        let dir = ui_dir.join(subdir);
+        let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", dir.display()))
+            .filter_map(|e| e.ok().map(|x| x.path()))
+            .filter(|p| p.is_file() && p.extension().and_then(|s| s.to_str()) == Some(ext))
+            .collect();
+        files.sort();
+        let mut combined = String::new();
+        for f in files {
+            let rel = f.strip_prefix(manifest_dir).unwrap_or(&f);
+            println!("cargo:rerun-if-changed={}", rel.display().to_string().replace('\\', "/"));
+            let text = std::fs::read_to_string(&f)
+                .unwrap_or_else(|e| panic!("failed to read {}: {e}", f.display()));
+            combined.push_str(&text);
+            if !combined.ends_with('\n') {
+                combined.push('\n');
+            }
+        }
+        combined
+    };
+
+    let template = std::fs::read_to_string(&template_path)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", template_path.display()));
+    let styles = read_sorted_dir("styles", "css");
+    let scripts = read_sorted_dir("scripts", "js");
+    let html = template
+        .replacen("/* __INLINE_STYLES__ */\n", &styles, 1)
+        .replacen("/* __INLINE_STYLES__ */\r\n", &styles, 1)
+        .replacen("/* __INLINE_SCRIPTS__ */\n", &scripts, 1)
+        .replacen("/* __INLINE_SCRIPTS__ */\r\n", &scripts, 1);
+    assert!(
+        !html.contains("__INLINE_STYLES__") && !html.contains("__INLINE_SCRIPTS__"),
+        "ui/template.html inline markers were not replaced"
+    );
+    std::fs::write(out_dir.join("index.html"), html)
+        .expect("failed to write assembled settings index.html");
+}
+
 fn main() {
     emit_build_version();
     println!("cargo:rerun-if-changed=res/tj_settings.rc");
     println!("cargo:rerun-if-changed=../tj-win-svc/res/tongjia_logo.ico");
-    println!("cargo:rerun-if-changed=ui/index.html");
 
     let rc = find_rc_exe().expect("cannot find Windows SDK rc.exe to embed app icon");
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
-    let res_path = out_dir.join("tj_settings.res");
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
+    assemble_settings_ui(&manifest_dir, &out_dir);
+    let res_path = out_dir.join("tj_settings.res");
     let rc_file = manifest_dir.join("res").join("tj_settings.rc");
 
     let status = Command::new(&rc)

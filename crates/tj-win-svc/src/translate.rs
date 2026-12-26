@@ -10,7 +10,9 @@
 use crate::voice::llm::{
     inline_translate, is_mostly_chinese, resolve_inline_target_code, short_lang_label, LlmConfig,
 };
+use crate::voice::model_cache::IdleCache;
 use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -242,25 +244,114 @@ impl TranslateBackend for LlmBackend {
     }
 }
 
-/// Phase 2 扩展桩：本地离线 ONNX 神经机器翻译后端（Helsinki-NLP OPUS-MT INT8，CC-BY-4.0）
+/// L2 本地离线 ONNX 神经机器翻译后端（Helsinki-NLP OPUS-MT INT8，CC-BY-4.0）
 ///
-/// 后续接入契约：
-/// - 模型分包通过 `updates/models.json` 按需下载至 `%LOCALAPPDATA%\Tongjia\models\translate-zh-en-v1`；
-/// - 复用工作区已有 `ort` 动态运行时与 300s 空闲内存回收机制；
-/// - 实现 `is_available()` 与 `translate()` 后，无需修改 `TranslateWorker`、`SessionSlot` 或候选窗 UI。
-pub(crate) struct OfflineNmtBackend;
+/// - 自动探测 `data/translate/{zh-en,en-zh}` 与 `%LOCALAPPDATA%\Tongjia\models\translate-zh-en-v1`；
+/// - 复用工作区已有 `ort` 动态运行时与 `IdleCache`（300 秒空闲自动释放内存）；
+/// - 支持中 ↔ 英整句离线互译，无需联网或 API Key；其他语种返回 `NeedConfig` 提示配置云端 AI。
+pub(crate) struct OfflineNmtBackend {
+    data_dir: Option<PathBuf>,
+    zh_en: IdleCache<tj_asr::OpusMtModel>,
+    en_zh: IdleCache<tj_asr::OpusMtModel>,
+}
+
+const NMT_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
+
+impl OfflineNmtBackend {
+    pub(crate) fn new(data_dir: PathBuf) -> Self {
+        Self {
+            data_dir: Some(data_dir),
+            zh_en: IdleCache::new(NMT_IDLE_TIMEOUT),
+            en_zh: IdleCache::new(NMT_IDLE_TIMEOUT),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn disabled() -> Self {
+        Self {
+            data_dir: None,
+            zh_en: IdleCache::new(NMT_IDLE_TIMEOUT),
+            en_zh: IdleCache::new(NMT_IDLE_TIMEOUT),
+        }
+    }
+
+    fn find_direction_dir(&self, sub: &str) -> Option<PathBuf> {
+        let base = self.data_dir.as_ref()?;
+        let mut candidates = Vec::new();
+        candidates.push(base.join("translate").join(sub));
+        if let Some(pkg) = tj_ipc::translate_package_dir() {
+            candidates.push(pkg.join(sub));
+        }
+        if let Some(parent) = base.parent() {
+            candidates.push(parent.join("data").join("translate").join(sub));
+        }
+        if let Ok(exe) = std::env::current_exe() {
+            for anc in exe.ancestors().skip(1).take(4) {
+                candidates.push(anc.join("data").join("translate").join(sub));
+            }
+        }
+        candidates
+            .into_iter()
+            .find(|p| tj_asr::opus_mt_dir_present(p))
+    }
+
+    fn ort_hint_dir(&self) -> PathBuf {
+        self.data_dir
+            .as_deref()
+            .map(|d| d.join("neural"))
+            .unwrap_or_else(|| PathBuf::from("data/neural"))
+    }
+
+    fn get_or_load(
+        &self,
+        cache: &IdleCache<tj_asr::OpusMtModel>,
+        dir: &Path,
+        target_is_zh: bool,
+    ) -> Result<Arc<tj_asr::OpusMtModel>, TranslateError> {
+        let ort = self.ort_hint_dir();
+        cache.access(|slot| {
+            if let Some(m) = slot.as_ref() {
+                if m.model_dir() == dir {
+                    return Ok(Arc::clone(m));
+                }
+            }
+            let model = Arc::new(
+                tj_asr::OpusMtModel::open(dir, &ort, target_is_zh, 4)
+                    .map_err(|e| TranslateError::Failed(shorten_error(&e.to_string())))?,
+            );
+            *slot = Some(Arc::clone(&model));
+            Ok(model)
+        })
+    }
+}
 
 impl TranslateBackend for OfflineNmtBackend {
     fn is_available(&self) -> bool {
-        false
+        self.find_direction_dir("zh-en").is_some() || self.find_direction_dir("en-zh").is_some()
     }
 
     fn translate(
         &self,
-        _text: &str,
-        _target_lang: &str,
+        text: &str,
+        target_lang: &str,
     ) -> Result<(String, &'static str), TranslateError> {
-        Err(TranslateError::NeedConfig)
+        let actual = resolve_inline_target_code(text, target_lang);
+        let (sub, target_is_zh, label, cache) = if actual.eq_ignore_ascii_case("en") {
+            ("zh-en", false, "英", &self.zh_en)
+        } else if actual.eq_ignore_ascii_case("zh") {
+            ("en-zh", true, "中", &self.en_zh)
+        } else {
+            return Err(TranslateError::NeedConfig);
+        };
+        let Some(dir) = self.find_direction_dir(sub) else {
+            return Err(TranslateError::NeedConfig);
+        };
+        let model = self.get_or_load(cache, &dir, target_is_zh)?;
+        let out = model
+            .translate(text)
+            .map_err(|e| TranslateError::Failed(shorten_error(&e.to_string())))?;
+        let _ = cache.try_cached();
+        Ok((out, label))
     }
 }
 
@@ -598,7 +689,7 @@ mod tests {
         });
         let (tx, rx) = mpsc::channel();
         let worker = TranslateWorker::start(
-            vec![backend, Arc::new(OfflineNmtBackend)],
+            vec![backend, Arc::new(OfflineNmtBackend::disabled())],
             Duration::from_millis(25),
             Arc::new(move |resp| {
                 let _ = tx.send(resp);
@@ -660,7 +751,7 @@ mod tests {
         });
         let (tx, rx) = mpsc::channel();
         let worker = TranslateWorker::start(
-            vec![backend, Arc::new(OfflineNmtBackend)],
+            vec![backend, Arc::new(OfflineNmtBackend::disabled())],
             Duration::from_millis(5),
             Arc::new(move |resp| {
                 let _ = tx.send(resp);

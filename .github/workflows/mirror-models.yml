@@ -10,7 +10,7 @@ concurrency: mirror-model-packs
 
 jobs:
   mirror:
-    if: (github.repository == '3threes/TongjiaIME' || github.repository == '3threes/TongjiaIME-Models') && github.ref == 'refs/heads/main'
+    if: (github.repository == '3-threes/TongjiaIME' || github.repository == '3-threes/TongjiaIME-Models') && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -40,7 +40,7 @@ jobs:
           output.mkdir()
           for pack in manifest['packages']:
               name = pack['file']
-              if not re.fullmatch(r'tongjia-(keyboard|tons|voice|qwen3-asr-[0-9a-z.]+)-v[0-9]+\.zip', name):
+              if not re.fullmatch(r'tongjia-(keyboard|tons|voice|qwen3-asr-[0-9a-z.]+|translate-[0-9a-z-]+)-v[0-9]+\.zip', name):
                   raise SystemExit('Unexpected model pack')
               if name in assets:
                   if assets[name]['size'] != pack['size'] or assets[name].get('digest') != 'sha256:' + pack['sha256']:

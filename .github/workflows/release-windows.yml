@@ -1,0 +1,93 @@
+name: Windows Release & SignPath Code Signing
+
+on:
+  workflow_dispatch:
+    inputs:
+      edition:
+        description: 'Installer edition to build (keyboard or full)'
+        required: true
+        default: 'keyboard'
+        type: choice
+        options:
+          - keyboard
+          - full
+      sign:
+        description: 'Submit release binaries to SignPath Foundation for Authenticode signing'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-windows:
+    if: github.repository == '3-threes/TongjiaIME'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry & build outputs
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-release-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Run Rust unit & UI regression checks
+        shell: pwsh
+        run: |
+          cargo test --locked -p tj-core -p tj-filter -p tj-settings
+          node scripts/test_settings_ui.mjs
+          node scripts/installer/test-update-ui.cjs
+          python scripts/test_fetch_models.py
+
+      - name: Build release binaries (tj-win-svc, tj-win-tsf, tj-settings)
+        shell: pwsh
+        run: |
+          cargo build --release --locked -p tj-win-svc -p tj-win-tsf -p tj-settings
+          New-Item -ItemType Directory -Path release-stage -Force | Out-Null
+          Copy-Item target/release/tj-win-svc.exe release-stage/
+          Copy-Item target/release/tj_win_tsf.dll release-stage/
+          Copy-Item target/release/tj-settings.exe release-stage/
+          Get-FileHash release-stage/* -Algorithm SHA256 | Format-Table -AutoSize
+
+      - name: Upload unsigned staging artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tongjia-windows-x64-${{ inputs.edition }}-unsigned
+          path: release-stage/
+          if-no-files-found: error
+
+      - name: Submit to SignPath Foundation (when enabled and secrets configured)
+        if: ${{ inputs.sign && secrets.SIGNPATH_API_TOKEN != '' && secrets.SIGNPATH_ORGANIZATION_ID != '' }}
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: tongjia-ime
+          signing-policy-slug: release-signing
+          github-artifact-id: ${{ steps.upload.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed-release
+
+      - name: Verify Authenticode signature (when signed)
+        if: ${{ inputs.sign && secrets.SIGNPATH_API_TOKEN != '' && secrets.SIGNPATH_ORGANIZATION_ID != '' }}
+        shell: pwsh
+        run: |
+          Get-ChildItem signed-release -File | ForEach-Object {
+            $sig = Get-AuthenticodeSignature $_.FullName
+            Write-Host "$($_.Name): Status=$($sig.Status) Subject=$($sig.SignerCertificate.Subject)"
+            if ($sig.Status -ne 'Valid') { exit 1 }
+          }

@@ -1107,3 +1107,9 @@ pub fn voice_package_dir() -> Option<std::path::PathBuf> {
     let root = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
     root.is_absolute().then(|| root.join("Tongjia").join("models").join("voice-v1"))
 }
+
+/// Writable offline NMT translation model directory shared by Settings and the input service.
+pub fn translate_package_dir() -> Option<std::path::PathBuf> {
+    let root = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
+    root.is_absolute().then(|| root.join("Tongjia").join("models").join("translate-zh-en-v1"))
+}

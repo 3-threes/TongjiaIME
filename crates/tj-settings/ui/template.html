@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light" data-accent="0">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>桐家输入法 · 设置</title>
+<style>
+/* __INLINE_STYLES__ */
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <!-- 左侧悬浮圆角纯导航 + 右侧实时跟随指示余光 -->
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar-edge-aura" aria-hidden="true"></div>
+    <div class="sidebar-edge-beam" aria-hidden="true"></div>
+    <div class="brand-header" data-drag="true">
+      <div class="brand-mark" aria-hidden="true" style="color:var(--accent-fg);">
+        <svg width="24" height="24" viewBox="0 0 128 128" fill="none">
+          <path d="M21 33 H62 C71.5 33 78 39.5 78 49 V95 C78 100.8 73.3 105.5 67.5 105.5 C61.7 105.5 57 100.8 57 95 V60 C57 55.6 53.8 53 49.5 53 H21 C15.2 53 10.5 48.3 10.5 42.5 C10.5 36.7 15.2 33 21 33 Z" fill="currentColor"/>
+          <path d="M83 68 C78 58 83.5 39 102 31 C111 27.5 116.5 29 116.8 34.5 C117.5 48.5 110.5 65 95.5 70 C89 72 85.2 71.5 83 68 Z" fill="currentColor"/>
+        </svg>
+      </div>
+      <span class="brand-name">桐家输入法</span>
+    </div>
+
+    <nav class="nav-list" id="navList" aria-label="设置分类"></nav>
+  </aside>
+
+  <!-- 右侧主内容 -->
+  <main class="main-pane">
+    <header class="topbar" data-drag="true">
+      <div class="topbar-left" data-drag="true">
+        <button class="back-btn" id="backBtn" style="display:none" title="返回输入设置" aria-label="返回">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+        </button>
+        <h1 class="page-title" id="pageTitle" data-drag="true">输入</h1>
+      </div>
+
+      <div class="topbar-right">
+        <div class="search-wrap">
+          <svg class="search-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="7.5"/><path d="M20 20l-3.8-3.8"/>
+          </svg>
+          <input id="searchInput" class="search-input" type="text" placeholder="搜索设置项" autocomplete="off" spellcheck="false" />
+          <button id="searchClear" class="search-clear" title="清空搜索" aria-label="清空搜索">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+
+        <button id="sandboxToggle" class="pill-btn" title="在当前窗口实时试打验证拼音/双拼/纠错">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2.5"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg>
+          <span>试打</span>
+        </button>
+
+        <div class="win-controls">
+          <button class="win-btn" id="btnMin" title="最小化" aria-label="最小化">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14"/></svg>
+          </button>
+          <button class="win-btn close" id="btnClose" title="关闭" aria-label="关闭">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- 可收起的真实引擎试打条 -->
+    <section class="sandbox-drawer" id="sandboxDrawer">
+      <div class="sandbox-card">
+        <div class="sandbox-top">
+          <span class="sandbox-badge">实时试打</span>
+          <input id="sandboxInput" class="sandbox-input" type="text" placeholder="输入拼音试打，如 tongjia、chanpnm…" autocomplete="off" spellcheck="false" />
+          <button class="btn btn-ghost" id="sandboxClear" style="height:26px;padding:0 8px;font-size:12px;">清空</button>
+        </div>
+        <div class="sandbox-cands" id="sandboxCands">
+          <span class="sandbox-empty">键入拼音查看实时候选</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="scroll-body" id="scrollBody">
+      <div class="page-container" id="pageContent"></div>
+    </section>
+  </main>
+</div>
+
+<dialog id="updateDialog" aria-labelledby="updateTitle">
+  <div class="update-heading">
+    <div id="updateMark" aria-hidden="true"></div>
+    <div>
+      <h2 id="updateTitle">发现新版本</h2>
+      <div id="updateDetail" aria-live="polite"></div>
+    </div>
+  </div>
+  <progress id="updateMeter" max="100" value="0" hidden></progress>
+  <div class="modal-actions">
+    <button type="button" class="btn" id="updateLater" autofocus>稍后</button>
+    <button type="button" class="btn btn-primary" id="updateInstall">立即更新</button>
+  </div>
+</dialog>
+
+<!-- 确认弹窗 -->
+<div class="modal-mask" id="modalMask">
+  <div class="modal-box" role="dialog" aria-modal="true">
+    <div class="modal-title" id="modalTitle">确认操作</div>
+    <div class="modal-desc" id="modalDesc"></div>
+    <div class="modal-actions">
+      <button class="btn" id="modalCancel">取消</button>
+      <button class="btn btn-primary" id="modalConfirm">确定</button>
+    </div>
+  </div>
+</div>
+
+<!-- 设置子弹窗（表情与颜文字推荐 / 模糊音） -->
+<div class="modal-mask" id="sheetMask">
+  <div class="sheet-box" id="sheetBox" role="dialog" aria-modal="true"></div>
+</div>
+
+<div class="toast" id="toast"></div>
+<div class="demo-popover" id="demoPopover" aria-hidden="true"></div>
+
+<script>
+/* __INLINE_SCRIPTS__ */
+</script>
+</body>
+</html>

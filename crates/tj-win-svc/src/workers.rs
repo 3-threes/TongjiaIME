@@ -265,8 +265,14 @@ pub(crate) fn spawn_translate_worker(core: Arc<ServiceCore>) {
                 custom_prompt: String::new(),
             })
         })));
+    let data_dir = core
+        .models
+        .read()
+        .ok()
+        .map(|m| m.lm_dir.clone())
+        .unwrap_or_else(|| std::path::PathBuf::from("data"));
     let nmt_backend: Arc<dyn crate::translate::TranslateBackend> =
-        Arc::new(crate::translate::OfflineNmtBackend);
+        Arc::new(crate::translate::OfflineNmtBackend::new(data_dir));
 
     let weak_cb = Arc::downgrade(&core);
     let worker = crate::translate::TranslateWorker::start(

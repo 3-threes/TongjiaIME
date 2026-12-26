@@ -17,7 +17,7 @@ pub mod enhance;
 pub mod history;
 pub mod hook;
 pub mod llm;
-mod model_cache;
+pub(crate) mod model_cache;
 pub mod overlay;
 pub mod phrases;
 mod target;
@@ -116,12 +116,44 @@ pub(crate) enum VoiceRoute {
 
 const AUTO_CLOUD_MIN_AUDIO_MS: u64 = 6_000;
 
-/// 根据引擎模式、音频时长、目标语言与双引擎就绪情况决定识别路由。
+/// 实时预览使用的本地模型策略：
+/// - 主引擎就是轻量 `X-ASR-zh-en` 时直接复用，零额外内存；
+/// - 主引擎为重型 `Qwen3-ASR-0.6B` 或云端模式，且本机同时装有 `X-ASR-zh-en` 时，
+///   使用独立的轻量 `X-ASR` 承担实时预览，彻底避免与松手终稿抢占推理锁；
+/// - 仅安装了 `Qwen3-ASR-0.6B` 时跳过高频实时预览，保证松手终稿即时响应。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PreviewStrategy {
+    ReuseMain,
+    DedicatedXAsr,
+    Disabled,
+}
+
+pub(crate) fn choose_preview_strategy(
+    engine: &str,
+    active_local_tier: Option<&str>,
+    x_asr_installed: bool,
+) -> PreviewStrategy {
+    if engine == "cloud" {
+        return if x_asr_installed {
+            PreviewStrategy::DedicatedXAsr
+        } else {
+            PreviewStrategy::Disabled
+        };
+    }
+    match active_local_tier {
+        Some("standard") => PreviewStrategy::ReuseMain,
+        Some("large") if x_asr_installed => PreviewStrategy::DedicatedXAsr,
+        _ => PreviewStrategy::Disabled,
+    }
+}
+
+/// 根据引擎模式、音频时长、目标语言、本地模型多语种能力与双引擎就绪情况决定识别路由。
 pub(crate) fn select_voice_route(
     engine: &str,
     audio_ms: u64,
     language: &str,
     local_ready: bool,
+    local_multilingual: bool,
     cloud_ready: bool,
     fallback_local: bool,
 ) -> VoiceRoute {
@@ -139,7 +171,8 @@ pub(crate) fn select_voice_route(
         }
         "auto" => match (local_ready, cloud_ready) {
             (true, true) => {
-                let prefer_cloud_lang = matches!(language, "ja" | "ko" | "yue");
+                let prefer_cloud_lang =
+                    !local_multilingual && matches!(language, "ja" | "ko" | "yue");
                 if audio_ms >= AUTO_CLOUD_MIN_AUDIO_MS || prefer_cloud_lang {
                     VoiceRoute::Cloud {
                         fallback_local: true,
@@ -266,9 +299,10 @@ pub struct VoiceController {
     mic_test: Mutex<Option<capture::MicTestMonitor>>,
     ai_cooldown_until: Mutex<Option<Instant>>,
     ai_unconfigured_hint_until: Mutex<Option<Instant>>,
-    // 检测人声不必等待大模型加载。预览和最终识别共享同一个识别器。
+    // 检测人声不必等待大模型加载；双模型并存时由独立轻量 X-ASR 承担实时预览，不与 Qwen3 终稿抢锁。
     vad: IdleCache<SileroVad>,
     recognizer: IdleCache<LocalAsr>,
+    preview_recognizer: IdleCache<XAsr>,
 }
 
 impl VoiceController {
@@ -296,6 +330,7 @@ impl VoiceController {
             ai_unconfigured_hint_until: Mutex::new(None),
             vad: IdleCache::new(VOICE_MODEL_IDLE),
             recognizer: IdleCache::new(VOICE_MODEL_IDLE),
+            preview_recognizer: IdleCache::new(VOICE_MODEL_IDLE),
         }
     }
 
@@ -420,10 +455,6 @@ impl VoiceController {
             return found;
         }
         self.data_dir.join("asr").join("vad").join(VAD_MODEL_FILE)
-    }
-
-    fn any_local_model_present(&self) -> bool {
-        !self.installed_local_tiers().is_empty()
     }
 
     pub fn ort_hint_dir(&self) -> PathBuf {
@@ -794,13 +825,18 @@ impl VoiceController {
         }
 
         let (accent, light, material) = resolve_theme_flags(&prefs);
-        let local_ready = self.any_local_model_present();
+        let active_local = self.resolve_active_local_dir(&prefs.voice_local_model);
+        let local_ready = active_local.is_some();
+        let local_multilingual = active_local
+            .as_ref()
+            .is_some_and(|(tier, _)| tier == "large");
         let cloud_ready = self.has_usable_cloud(&prefs);
         let route_check = select_voice_route(
             &prefs.voice_engine,
             0,
             &prefs.voice_language,
             local_ready,
+            local_multilingual,
             cloud_ready,
             prefs.voice_cloud_fallback_local,
         );
@@ -883,7 +919,17 @@ impl VoiceController {
         hook::set_recording_flag(true);
         self.prepare_recording_async(&prefs);
 
-        if prefs.voice_live_preview && self.any_local_model_present() {
+        let preview_strategy = if prefs.voice_live_preview {
+            let active_tier = self
+                .resolve_active_local_dir(&prefs.voice_local_model)
+                .map(|(t, _)| t);
+            let x_present = Self::tier_files_present("standard", &self.x_asr_dir_for_tier("standard"));
+            choose_preview_strategy(&prefs.voice_engine, active_tier.as_deref(), x_present)
+        } else {
+            PreviewStrategy::Disabled
+        };
+
+        if preview_strategy != PreviewStrategy::Disabled {
             let this_prev = Arc::clone(self);
             let stop_prev = Arc::clone(&preview_stop);
             let prefs_prev = prefs.clone();
@@ -897,17 +943,11 @@ impl VoiceController {
                         }
                         thread::sleep(Duration::from_millis(40));
                     }
-                    if !this_prev.any_local_model_present() {
-                        return;
-                    }
                     let mut last_raw_len: usize = 0;
                     let mut last_text = String::new();
                     while !stop_prev.load(Ordering::Acquire) {
-                        let preview = this_prev.ready_recognizer().and_then(|model| {
-                            capture::snapshot_live_pcm_16k(&live_buf, 14, last_raw_len)
-                                .map(|(len, pcm)| (model, len, pcm))
-                        });
-                        if let Some((model, raw_len, pcm_16k)) = preview {
+                        let maybe_pcm = capture::snapshot_live_pcm_16k(&live_buf, 14, last_raw_len);
+                        if let Some((raw_len, pcm_16k)) = maybe_pcm {
                             last_raw_len = raw_len;
                             let enh_prev = enhance::enhance_speech_16k(&pcm_16k);
                             if enh_prev.likely_noise_only {
@@ -920,12 +960,29 @@ impl VoiceController {
                                     return;
                                 }
                                 let padded = enhance::pad_speech_edges_16k(&preview_pcm, 80);
-                                if let Ok(raw_text) = model.transcribe(
-                                    &padded,
-                                    prefs_prev.voice_punctuate,
-                                    &prefs_prev.voice_language,
-                                    &[],
-                                ) {
+                                let transcribe_res = match preview_strategy {
+                                    PreviewStrategy::ReuseMain => this_prev
+                                        .ready_recognizer()
+                                        .and_then(|model| {
+                                            model
+                                                .transcribe(
+                                                    &padded,
+                                                    prefs_prev.voice_punctuate,
+                                                    &prefs_prev.voice_language,
+                                                    &[],
+                                                )
+                                                .ok()
+                                        }),
+                                    PreviewStrategy::DedicatedXAsr => this_prev
+                                        .ready_preview_x_asr()
+                                        .and_then(|model| {
+                                            model
+                                                .transcribe(&padded, prefs_prev.voice_punctuate)
+                                                .ok()
+                                        }),
+                                    PreviewStrategy::Disabled => None,
+                                };
+                                if let Some(raw_text) = transcribe_res {
                                     if stop_prev.load(Ordering::Acquire) {
                                         return;
                                     }
@@ -1927,11 +1984,18 @@ impl VoiceController {
 
     /// 在录音期间异步准备模型，首次启动输入法零冷启动等待；云端模式也预热 VAD 消除裁剪卡顿。
     fn prepare_recording_async(self: &Arc<Self>, prefs: &UserPrefs) {
-        let need_local = (prefs.voice_engine != "cloud" || prefs.voice_live_preview)
-            && self.any_local_model_present();
+        let active_tier = self
+            .resolve_active_local_dir(&prefs.voice_local_model)
+            .map(|(t, _)| t);
+        let x_present = Self::tier_files_present("standard", &self.x_asr_dir_for_tier("standard"));
+        let need_dedicated_preview = prefs.voice_live_preview
+            && choose_preview_strategy(&prefs.voice_engine, active_tier.as_deref(), x_present)
+                == PreviewStrategy::DedicatedXAsr;
+        let need_local = prefs.voice_engine != "cloud" && active_tier.is_some();
         let vad_ready = self.vad.try_cached().is_some();
         let rec_ready = !need_local || self.ready_recognizer().is_some();
-        if vad_ready && rec_ready {
+        let prev_ready = !need_dedicated_preview || self.ready_preview_x_asr().is_some();
+        if vad_ready && rec_ready && prev_ready {
             return;
         }
         let tier = prefs.voice_local_model.clone();
@@ -1940,6 +2004,9 @@ impl VoiceController {
             .name("tj-voice-prepare".into())
             .spawn(move || {
                 let _ = this.get_or_load_vad();
+                if need_dedicated_preview {
+                    let _ = this.get_or_load_preview_x_asr();
+                }
                 if need_local {
                     let _ = this.get_or_load_recognizer_for(&tier);
                 }
@@ -1985,6 +2052,28 @@ impl VoiceController {
 
     fn ready_recognizer(&self) -> Option<Arc<LocalAsr>> {
         self.recognizer.try_cached()
+    }
+
+    fn ready_preview_x_asr(&self) -> Option<Arc<XAsr>> {
+        self.preview_recognizer.try_cached()
+    }
+
+    fn get_or_load_preview_x_asr(&self) -> Result<Arc<XAsr>, String> {
+        let dir = self.x_asr_dir_for_tier("standard");
+        if !Self::tier_files_present("standard", &dir) {
+            return Err("未安装 X-ASR-zh-en 轻量模型".into());
+        }
+        self.preview_recognizer.access(|cached| {
+            if let Some(model) = cached.as_ref() {
+                if model.model_dir() == dir {
+                    return Ok(Arc::clone(model));
+                }
+            }
+            let ort = self.ort_hint_dir();
+            let model = Arc::new(XAsr::open(&dir, &ort, 2).map_err(|e| e.to_string())?);
+            *cached = Some(Arc::clone(&model));
+            Ok(model)
+        })
     }
 
     fn get_or_load_recognizer_for(&self, tier: &str) -> Result<Arc<LocalAsr>, String> {
@@ -2035,13 +2124,18 @@ impl VoiceController {
         hotwords: &[String],
     ) -> Result<(String, bool, Option<String>), String> {
         let audio_ms = (pcm_16k.len() as u64) / 16;
-        let local_ready = self.any_local_model_present();
+        let active_local = self.resolve_active_local_dir(&prefs.voice_local_model);
+        let local_ready = active_local.is_some();
+        let local_multilingual = active_local
+            .as_ref()
+            .is_some_and(|(tier, _)| tier == "large");
         let cloud_ready = self.has_usable_cloud(prefs);
         match select_voice_route(
             &prefs.voice_engine,
             audio_ms,
             &prefs.voice_language,
             local_ready,
+            local_multilingual,
             cloud_ready,
             prefs.voice_cloud_fallback_local,
         ) {

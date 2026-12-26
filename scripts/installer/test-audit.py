@@ -219,7 +219,10 @@ class PayloadTests(unittest.TestCase):
         engine = (root / "crates/tj-core/src/config.rs").read_text("utf8").split("pub fn as_key", 1)[1].split("}", 1)[0]
         keys = set(re.findall(r' => "([a-z_0-9]+)"', engine))
         self.assertEqual(set(package.SCHEMES), keys)
-        settings = (root / "crates/tj-settings/ui/index.html").read_text("utf8")
+        scripts_dir = root / "crates/tj-settings/ui/scripts"
+        settings = "\n".join(
+            p.read_text("utf8") for p in sorted(scripts_dir.glob("*.js"))
+        )
         for key in keys - {"full"}:
             self.assertIn(f"key: '{key}'", settings)
 

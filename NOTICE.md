@@ -9,7 +9,7 @@ Windows 安装包内含 Microsoft Corporation 提供的 WebView2 Evergreen 引�
 Windows x64 安装包包含 Microsoft Corporation 提供的 [LightGBM 4.6.0](https://github.com/microsoft/LightGBM/tree/v4.6.0) 原生动态库，采用 MIT 许可证。版权声明与完整许可随库放在 `data/reranker/LightGBM-LICENSE.txt`。
 
 **桐家输入法（Tongjia IME）**\
-Copyright © 2026 3threes & Tongjia IME Contributors.\
+Copyright © 2026 3-threes & Tongjia IME Contributors.\
 本项目源代码依据 **GNU General Public License v3.0（GPL-3.0-only）** 发布，许可证全文见同级目录 [`LICENSE`](LICENSE)。
 
 本软件在编译、打包或运行过程中使用了下列第三方开源软件、预训练模型、词库及标准数据，谨按各上游许可证要求保留其版权声明与署名。
@@ -21,6 +21,8 @@ Copyright © 2026 3threes & Tongjia IME Contributors.\
 | 组件 / 模型 | 版权所有方 / 来源 | 许可证 | 用途说明 |
 | :--- | :--- | :--- | :--- |
 | **Sherpa-ONNX / Icefall Zipformer2（X-ASR 中英带标点模型）** | k2-fsa / Next-gen Kaldi 社区 | Apache-2.0 | 离线中英文语音识别模型（`data/asr/x-asr/`）与 fbank 特征对齐规范 |
+| **Qwen3-ASR-0.6B（INT8 ONNX）** | 阿里通义千问 / sherpa-onnx 导出 | Apache-2.0 | 可选高精度离线多语种与方言语音识别模型（`data/asr/qwen3-asr/`） |
+| **Helsinki-NLP OPUS-MT（`zh-en` / `en-zh` INT8 ONNX）** | University of Helsinki (Helsinki-NLP) / Xenova ONNX 导出 | CC-BY-4.0 | 可选中英双向离线整句神经机器翻译模型（`data/translate/`） |
 | **Silero VAD** | Silero Team | MIT | 离线语音端点检测与静音裁剪（`data/asr/vad/silero_vad.onnx`） |
 | **ONNX Runtime** | Microsoft Corporation | MIT | 本地离线神经重排与语音识别推理引擎（动态加载 `onnxruntime.dll`） |
 | **`ort`** | pykeio & Contributors | MIT / Apache-2.0 | ONNX Runtime Rust 绑定 |
@@ -102,7 +104,7 @@ Copyright © 2026 3threes & Tongjia IME Contributors.\
 
 ## 五、商标与品牌说明
 
-- 「桐家输入法」「Tongjia IME」名称及项目专属图标标志的著作权与品牌权益归项目作者（3threes）所有。GPL-3.0 协议授予的是源代码与软件的使用、修改和再分发权利，**并不自动授予商标或官方背书许可**。
+- 「桐家输入法」「Tongjia IME」名称及项目专属图标标志的著作权与品牌权益归项目作者（3-threes）所有。GPL-3.0 协议授予的是源代码与软件的使用、修改和再分发权利，**并不自动授予商标或官方背书许可**。
 - 修改后重新分发的衍生版本，请按照 GPL-3.0 第 5 条明确标注修改记录，并避免使用易与官方发行版混淆的名称或图标。
 - 本文档提及的其他所有产品名称、模型名称与商标均归其各自权利人所有。
 

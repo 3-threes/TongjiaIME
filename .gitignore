@@ -26,6 +26,7 @@
 /data/tons.gram
 /data/calibrated_word_freq.tsv
 /data/asr/
+/data/translate/
 /data/reranker/LightGBM-LICENSE.txt
 *.onnx
 /data/neural/tons/

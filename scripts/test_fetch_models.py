@@ -115,11 +115,11 @@ class TestModels(unittest.TestCase):
             self.assertTrue(urls['cnb'].startswith(
                 'https://cnb.cool/NTZ-333/TongjiaIME-Models/-/releases/download/'))
             self.assertTrue(urls['github'].startswith(
-                'https://github.com/3threes/TongjiaIME-Models/releases/download/'))
+                'https://github.com/3-threes/TongjiaIME-Models/releases/download/'))
             self.assertTrue(urls['cnb-legacy'].startswith(
                 'https://cnb.cool/NTZ-333/TongjiaIME/-/releases/download/'))
             self.assertTrue(urls['github-legacy'].startswith(
-                'https://github.com/3threes/TongjiaIME/releases/download/'))
+                'https://github.com/3-threes/TongjiaIME/releases/download/'))
 
 
 if __name__ == '__main__':

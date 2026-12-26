@@ -32,24 +32,21 @@ foreach ($f in $staged) {
         $needTsfGate = $true
         $needEngineGate = $true
     }
-    if ($f -match "^crates/tj-settings/ui/index\.html$") {
+    if ($f -match "^crates/tj-settings/ui/") {
         $needSettingsUiGate = $true
     }
 }
 
 if ($needSettingsUiGate) {
-    Write-Host "[pre-commit] 校验设置页前端 JS 语法与演示脚本完整性..." -ForegroundColor Cyan
-    $uiHtml = Get-Content -Raw -Encoding UTF8 (Join-Path $RepoRoot "crates\tj-settings\ui\index.html")
-    $m = [regex]::Match($uiHtml, '<script>([\s\S]*?)</script>')
-    if (-not $m.Success) {
-        Write-Error "[pre-commit] 设置页 index.html 缺少 <script> 块。"
+    Write-Host "[pre-commit] 校验设置页前端模块化拼装、JS 语法与无头回归测试..." -ForegroundColor Cyan
+    & node (Join-Path $RepoRoot "scripts\test_settings_ui.mjs")
+    if ($LASTEXITCODE -ne 0) {
+        Write-Error "[pre-commit] 设置页前端回归测试失败，已阻止本次提交。"
         exit 1
     }
-    $tmpJs = Join-Path $env:TEMP "tj_precommit_settings_ui.js"
-    [IO.File]::WriteAllText($tmpJs, $m.Groups[1].Value, [Text.UTF8Encoding]::new($false))
-    & node --check $tmpJs
+    & node (Join-Path $RepoRoot "scripts\installer\test-update-ui.cjs")
     if ($LASTEXITCODE -ne 0) {
-        Write-Error "[pre-commit] 设置页前端 JS 语法校验失败，已阻止本次提交。"
+        Write-Error "[pre-commit] 设置页更新交互单测失败，已阻止本次提交。"
         exit 1
     }
 }

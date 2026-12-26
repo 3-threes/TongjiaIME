@@ -191,59 +191,105 @@ fn changed_focus_in_same_session_rejects_delayed_voice_text() {
 
 #[test]
 fn smart_voice_route_handles_auto_local_cloud_and_fallbacks() {
-    // auto：双引擎就绪时短句走本地、长句或小语种走云端并自动兜底本地
+    // auto（轻量 X-ASR，非多语种）：短句走本地、长句或小语种走云端并自动兜底本地
     assert_eq!(
-        select_voice_route("auto", 2_500, "auto", true, true, false),
+        select_voice_route("auto", 2_500, "auto", true, false, true, false),
         VoiceRoute::Local
     );
     assert_eq!(
-        select_voice_route("auto", 6_500, "auto", true, true, false),
+        select_voice_route("auto", 6_500, "auto", true, false, true, false),
         VoiceRoute::Cloud {
             fallback_local: true
         }
     );
     assert_eq!(
-        select_voice_route("auto", 1_800, "ja", true, true, false),
+        select_voice_route("auto", 1_800, "ja", true, false, true, false),
+        VoiceRoute::Cloud {
+            fallback_local: true
+        }
+    );
+    // auto（高精度 Qwen3-ASR-0.6B，支持多语种与方言）：粤/日/韩短句优先本地离线，长句再分流云端
+    assert_eq!(
+        select_voice_route("auto", 1_800, "ja", true, true, true, false),
+        VoiceRoute::Local
+    );
+    assert_eq!(
+        select_voice_route("auto", 3_200, "yue", true, true, true, false),
+        VoiceRoute::Local
+    );
+    assert_eq!(
+        select_voice_route("auto", 6_500, "yue", true, true, true, false),
         VoiceRoute::Cloud {
             fallback_local: true
         }
     );
     // auto：单边就绪自动适配
     assert_eq!(
-        select_voice_route("auto", 9_000, "ja", true, false, false),
+        select_voice_route("auto", 9_000, "ja", true, false, false, false),
         VoiceRoute::Local
     );
     assert_eq!(
-        select_voice_route("auto", 1_200, "zh", false, true, false),
+        select_voice_route("auto", 1_200, "zh", false, false, true, false),
         VoiceRoute::Cloud {
             fallback_local: false
         }
     );
     assert_eq!(
-        select_voice_route("auto", 1_200, "zh", false, false, true),
+        select_voice_route("auto", 1_200, "zh", false, false, false, true),
         VoiceRoute::Unavailable
     );
     // cloud / local：尊重明确模式与容错开关
     assert_eq!(
-        select_voice_route("cloud", 1_000, "zh", true, true, true),
+        select_voice_route("cloud", 1_000, "zh", true, false, true, true),
         VoiceRoute::Cloud {
             fallback_local: true
         }
     );
     assert_eq!(
-        select_voice_route("cloud", 1_000, "zh", true, false, true),
+        select_voice_route("cloud", 1_000, "zh", true, false, false, true),
         VoiceRoute::Local
     );
     assert_eq!(
-        select_voice_route("cloud", 1_000, "zh", true, false, false),
+        select_voice_route("cloud", 1_000, "zh", true, false, false, false),
         VoiceRoute::Unavailable
     );
     assert_eq!(
-        select_voice_route("local", 9_000, "ja", true, true, true),
+        select_voice_route("local", 9_000, "ja", true, true, true, true),
         VoiceRoute::Local
     );
     assert_eq!(
-        select_voice_route("local", 1_000, "zh", false, true, true),
+        select_voice_route("local", 1_000, "zh", false, false, true, true),
         VoiceRoute::Unavailable
+    );
+}
+
+#[test]
+fn preview_strategy_avoids_qwen3_lock_contention() {
+    assert_eq!(
+        choose_preview_strategy("local", Some("standard"), true),
+        PreviewStrategy::ReuseMain
+    );
+    // 双模型并存时由独立 X-ASR 预览，避免阻塞 Qwen3 终稿
+    assert_eq!(
+        choose_preview_strategy("local", Some("large"), true),
+        PreviewStrategy::DedicatedXAsr
+    );
+    assert_eq!(
+        choose_preview_strategy("auto", Some("large"), true),
+        PreviewStrategy::DedicatedXAsr
+    );
+    // 仅装了 Qwen3 时关闭高频预览，不阻塞终稿
+    assert_eq!(
+        choose_preview_strategy("local", Some("large"), false),
+        PreviewStrategy::Disabled
+    );
+    // 纯云端模式若有本地轻量 X-ASR 也可用于预览
+    assert_eq!(
+        choose_preview_strategy("cloud", None, true),
+        PreviewStrategy::DedicatedXAsr
+    );
+    assert_eq!(
+        choose_preview_strategy("cloud", None, false),
+        PreviewStrategy::Disabled
     );
 }

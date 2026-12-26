@@ -3,7 +3,12 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
-const html = fs.readFileSync(path.join(__dirname, '../../crates/tj-settings/ui/index.html'), 'utf8');
+const scriptsDir = path.join(__dirname, '../../crates/tj-settings/ui/scripts');
+const html = fs.readdirSync(scriptsDir)
+  .filter(f => f.endsWith('.js'))
+  .sort()
+  .map(f => fs.readFileSync(path.join(scriptsDir, f), 'utf8'))
+  .join('\n');
 const start = html.indexOf('  function formatAppVersion(');
 const end = html.indexOf('  function renderUpdatesTab()', start);
 assert.ok(start > 0 && end > start);

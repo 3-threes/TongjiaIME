@@ -89,7 +89,7 @@ const PANEL_H_DP: i32 = 528;
 const CLIPBOARD_W_DP: i32 = 456;
 const CLIPBOARD_H_DP: i32 = 528;
 
-const UI_HTML: &str = include_str!("../ui/index.html");
+const UI_HTML: &str = include_str!(concat!(env!("OUT_DIR"), "/index.html"));
 const INPUT_PANEL_HTML: &str = include_str!("../ui/input_panel.html");
 const CLIPBOARD_PANEL_HTML: &str = include_str!("../ui/clipboard_panel.html");
 
@@ -445,6 +445,12 @@ fn call_svc_rpc(action: &str, payload: &str) -> String {
     }
     if action == "voice_model_catalog" {
         return updates::voice::catalog();
+    }
+    if action == "translate_model_status" {
+        return updates::voice::translate_status();
+    }
+    if action == "download_translate_model" {
+        return updates::voice::install_translate();
     }
     if action == "update_progress" {
         return updates::progress();

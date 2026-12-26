@@ -7,6 +7,7 @@
 
 pub mod fbank;
 pub mod itn;
+pub mod opus_mt;
 pub mod qwen3_asr;
 pub mod vad;
 pub mod wav;
@@ -14,6 +15,7 @@ pub mod whisper_fbank;
 pub mod x_asr;
 
 pub use itn::normalize_zh_numbers;
+pub use opus_mt::{opus_mt_bilingual_present, opus_mt_dir_present, OpusMtModel};
 pub use qwen3_asr::{qwen3_asr_files_present, qwen3_asr_total_bytes, Qwen3Asr};
 pub use vad::{vad_model_present, SileroVad, VadOutcome, VAD_MODEL_FILE};
 pub use x_asr::{x_asr_files_present, XAsr};
