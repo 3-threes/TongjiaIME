@@ -1293,6 +1293,7 @@ fn stalled_typing(lose_focus: bool, stall_at: usize, burst: &[u8]) -> Result<()>
             st.chinese_mode = true;
         }
         let keys: ITfKeyEventSink = tip.cast()?;
+        crate::game_guard::set_fullscreen_for_test(false);
         let start = Instant::now();
         for ch in burst {
             press_key(&keys, ctx, *ch as usize, false)?;

@@ -1140,7 +1140,7 @@
               <div class="row-right">
                 ${state.translateModel && state.translateModel.installed
                   ? '<span class="count-tag">已安装</span>'
-                  : `<button type="button" class="btn-outline btn-sm" data-dl-translate-model="1" ${state.translateDownload ? 'disabled' : ''}>${escapeHtml(state.translateDownload || '下载离线包')}</button>`}
+                  : `<button type="button" class="btn" data-dl-translate-model="1" ${state.translateDownload ? 'disabled' : ''}>${escapeHtml(state.translateDownload || '下载离线包')}</button>`}
               </div>
             </div>
 

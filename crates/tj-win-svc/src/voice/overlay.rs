@@ -2807,7 +2807,6 @@ unsafe fn paint_notice_card(
     let brand_rgb = argb_rgb(theme.brand);
     let strong_rgb = argb_rgb(theme.brand_strong);
     let soft_rgb = mix_rgb(brand_rgb, (255, 255, 255), 0.34);
-    let hairline_rgb = argb_rgb(theme.hairline);
     let d = |v: f32| dpf(v, dpi);
     let fade = fade.clamp(0.0, 1.0);
 

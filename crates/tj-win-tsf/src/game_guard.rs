@@ -167,3 +167,8 @@ pub fn refresh_fullscreen_game_active() -> bool {
     FS_CACHE.with(|cell| cell.set((Some(Instant::now()), fresh)));
     fresh
 }
+
+#[cfg(test)]
+pub fn set_fullscreen_for_test(active: bool) {
+    FS_CACHE.with(|cell| cell.set((Some(Instant::now()), active)));
+}

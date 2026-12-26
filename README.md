@@ -16,27 +16,34 @@
     <img width="49%" src="docs/assets/settings-input-light.png" alt="键盘输入" />
   </picture>
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/settings-voice-dark.png" />
-    <img width="49%" src="docs/assets/settings-voice-light.png" alt="语音输入" />
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/settings-ai-dark.png" />
+    <img width="49%" src="docs/assets/settings-ai-light.png" alt="AI 工作台（文字 AI 与语音 AI）" />
   </picture>
 </p>
 
 <p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/settings-voice-dark.png" />
+    <img width="49%" src="docs/assets/settings-voice-light.png" alt="语音输入与离线模型" />
+  </picture>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/settings-appearance-dark.png" />
     <img width="49%" src="docs/assets/settings-appearance-light.png" alt="主题与候选窗" />
   </picture>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/settings-stats-dark.png" />
-    <img width="49%" src="docs/assets/settings-stats-light.png" alt="个人词库与输入统计" />
-  </picture>
 </p>
 
 <p align="center">
   <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/settings-stats-dark.png" />
+    <img width="49%" src="docs/assets/settings-stats-light.png" alt="个人词库与输入统计" />
+  </picture>
+  <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/input-panel-dark.png" />
     <img width="49%" src="docs/assets/input-panel-light.png" alt="符号与常用语" />
   </picture>
+</p>
+
+<p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/clipboard-panel-dark.png" />
     <img width="49%" src="docs/assets/clipboard-panel-light.png" alt="剪贴板历史" />
@@ -50,8 +57,9 @@
 - **上下文联想**　同样打 `ys`，「要下雨了记得带」后推荐「雨伞」，「出门记得带」后推荐「钥匙」。候选数量按可信度调整，按 `Tab` 展开查看更多。
 - **个人词库**　智能调频、自定义短语、候选置顶与屏蔽。[个性化重排](docs/architecture/local-learning.md)（Beta）在本机运行，默认关闭。
 - **个人中心**　查看字数和打字趋势，导出 CSV 或 JSON 报表。可分项备份、恢复，或开启每日自动备份。
-- **语音输入**　开启后按住右 `Alt` 说话，松开上屏。支持中英文离线识别，也可接入云端语音服务。
-- **常用工具**　成对标点补全、离线翻译、计算与换算。`Alt + V` 打开符号和常用语，`Alt + W` 查看剪贴板历史。
+- **语音输入**　开启后按住右 `Alt` 说话，松开上屏。支持双离线语音模型按需下载与随时切换：**`X-ASR-zh-en`**（131 MB，轻量极速中英混排）与 **`Qwen3-ASR-0.6B`**（803 MB，通义千问 52 语种与 22 种中文方言），并支持「智能 / 本地 / 云端」三档识别路由与实时预览。
+- **AI 与翻译**　提供文字 AI 与语音 AI 独立配置（OpenAI 兼容接口 / 本地 Ollama，密钥由 Windows DPAPI 本机加密存储）。支持 `v` 键边打边译（可按需下载 151 MB **`OPUS-MT`** 离线中英整句翻译包，无 API Key 也能整句互译）、`右 Alt + 回车` 划词翻译、口述润色与选区语音改写。
+- **常用工具**　成对标点补全、计算与换算。`Alt + V` 打开符号和常用语，`Alt + W` 查看剪贴板历史。
 - **外观**　浅色与深色主题、毛玻璃效果。候选窗动效默认开启，支持横排、竖排和字号调整。设置窗口在任务栏独立显示。
 
 <details>
@@ -73,7 +81,7 @@
 
 ## 下载
 
-[Windows x64 在线安装器](https://cnb.cool/NTZ-333/TongjiaIME/-/releases/tag/v1.0.1-beta.2) · 1.0.1 Beta 2，测试包未做 Windows 代码签名。 源码见 [GitHub](https://github.com/3-threes/TongjiaIME) 和 [CNB](https://cnb.cool/NTZ-333/TongjiaIME)。
+[Windows x64 在线安装器](https://cnb.cool/NTZ-333/TongjiaIME/-/releases/tag/v1.0.1-beta.6) · 1.0.1 Beta 6（[GitHub Releases](https://github.com/3-threes/TongjiaIME/releases/tag/v1.0.1-beta.6)），测试包未做 Windows 代码签名。源码见 [GitHub](https://github.com/3-threes/TongjiaIME) 和 [CNB](https://cnb.cool/NTZ-333/TongjiaIME)。
 
 在线安装器从 CNB 下载[词典和语言模型](https://cnb.cool/NTZ-333/TongjiaIME/-/releases/tag/online-data-1.0.1-beta.1-9f9bfed68823)。已发布的 Beta 2 默认勾选语音和长上下文，可在「自定义安装」中取消。
 

@@ -24,11 +24,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Model and package checks
+      - name: Model, UI and package checks
         run: |
           python scripts/test_fetch_models.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python scripts/installer/test-audit.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node scripts/test_settings_ui.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node scripts/installer/test-update-ui.cjs
       - name: Build keyboard edition from public data
         run: python scripts/build_dev.py
       - name: Check context ranking and latency

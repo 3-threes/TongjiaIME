@@ -421,7 +421,7 @@ dependencies = [
 
 [[package]]
 name = "tj-asr"
-version = "1.0.1-beta.5"
+version = "1.0.1-beta.6"
 dependencies = [
  "ort",
  "rustc-hash",
@@ -432,7 +432,7 @@ dependencies = [
 
 [[package]]
 name = "tj-core"
-version = "1.0.1-beta.5"
+version = "1.0.1-beta.6"
 dependencies = [
  "rustc-hash",
  "serde",
@@ -442,7 +442,7 @@ dependencies = [
 
 [[package]]
 name = "tj-decoder"
-version = "1.0.1-beta.5"
+version = "1.0.1-beta.6"
 dependencies = [
  "rustc-hash",
  "smallvec",
@@ -455,7 +455,7 @@ dependencies = [
 
 [[package]]
 name = "tj-dict"
-version = "1.0.1-beta.5"
+version = "1.0.1-beta.6"
 dependencies = [
  "memmap2",
  "rustc-hash",
@@ -465,7 +465,7 @@ dependencies = [
 
 [[package]]
 name = "tj-dict-compiler"
-version = "1.0.1-beta.5"
+version = "1.0.1-beta.6"
 dependencies = [
  "anyhow",
  "memmap2",
@@ -477,7 +477,7 @@ dependencies = [
 
 [[package]]
 name = "tj-eval"
-version = "1.0.1-beta.5"
+version = "1.0.1-beta.6"
 dependencies = [
  "anyhow",
  "rustc-hash",
@@ -493,7 +493,7 @@ dependencies = [
 
 [[package]]
 name = "tj-ffi"
-version = "1.0.1-beta.5"
+version = "1.0.1-beta.6"
 dependencies = [
  "serde",
  "serde_json",
@@ -507,7 +507,7 @@ dependencies = [
 
 [[package]]
 name = "tj-filter"
-version = "1.0.1-beta.5"
+version = "1.0.1-beta.6"
 dependencies = [
  "memmap2",
  "rustc-hash",
@@ -521,7 +521,7 @@ dependencies = [
 
 [[package]]
 name = "tj-ipc"
-version = "1.0.1-beta.5"
+version = "1.0.1-beta.6"
 dependencies = [
  "serde",
  "serde_json",
@@ -531,7 +531,7 @@ dependencies = [
 
 [[package]]
 name = "tj-lattice"
-version = "1.0.1-beta.5"
+version = "1.0.1-beta.6"
 dependencies = [
  "rustc-hash",
  "smallvec",
@@ -541,7 +541,7 @@ dependencies = [
 
 [[package]]
 name = "tj-lm"
-version = "1.0.1-beta.5"
+version = "1.0.1-beta.6"
 dependencies = [
  "memmap2",
  "ort",
@@ -556,7 +556,7 @@ dependencies = [
 
 [[package]]
 name = "tj-ranker"
-version = "1.0.1-beta.5"
+version = "1.0.1-beta.6"
 dependencies = [
  "tj-core",
  "tj-userdb",
@@ -564,7 +564,7 @@ dependencies = [
 
 [[package]]
 name = "tj-reranker"
-version = "1.0.1-beta.5"
+version = "1.0.1-beta.6"
 dependencies = [
  "anyhow",
  "libloading",
@@ -579,7 +579,7 @@ dependencies = [
 
 [[package]]
 name = "tj-session"
-version = "1.0.1-beta.5"
+version = "1.0.1-beta.6"
 dependencies = [
  "smallvec",
  "tj-core",
@@ -594,7 +594,7 @@ dependencies = [
 
 [[package]]
 name = "tj-settings"
-version = "1.0.1-beta.5"
+version = "1.0.1-beta.6"
 dependencies = [
  "serde",
  "serde_json",
@@ -609,7 +609,7 @@ dependencies = [
 
 [[package]]
 name = "tj-userdb"
-version = "1.0.1-beta.5"
+version = "1.0.1-beta.6"
 dependencies = [
  "rustc-hash",
  "serde",
@@ -620,7 +620,7 @@ dependencies = [
 
 [[package]]
 name = "tj-win-svc"
-version = "1.0.1-beta.5"
+version = "1.0.1-beta.6"
 dependencies = [
  "anyhow",
  "arc-swap",
@@ -644,7 +644,7 @@ dependencies = [
 
 [[package]]
 name = "tj-win-tsf"
-version = "1.0.1-beta.5"
+version = "1.0.1-beta.6"
 dependencies = [
  "tj-ipc",
  "windows",
@@ -654,7 +654,7 @@ dependencies = [
 
 [[package]]
 name = "tj-win-ui"
-version = "1.0.1-beta.5"
+version = "1.0.1-beta.6"
 dependencies = [
  "anyhow",
  "tj-core",

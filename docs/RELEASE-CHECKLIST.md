@@ -21,21 +21,7 @@
 
 ---
 
-## 二、Windows 代码签名准备（SignPath Foundation 免费开源计划）
-
-1. **开源合规前置条件**（本项目已满足）：
-   - OSI 开源许可证：`GPL-3.0-only`（见 `LICENSE`）；
-   - 完整第三方版权与模型署名（见 `NOTICE.md`）；
-   - GitHub 仓库维护者开启 2FA，且由公开 GitHub Actions（`.github/workflows/release-windows.yml`）可复现构建。
-2. **申请与接入步骤（需仓库所有者操作）**：
-   - 前往 <https://signpath.org/open-source> 提交 `https://github.com/3-threes/TongjiaIME`；
-   - 审核通过后，在 GitHub 仓库 Settings → Secrets 中配置 `SIGNPATH_API_TOKEN` 与 `SIGNPATH_ORGANIZATION_ID`；
-   - 在 SignPath 控制台创建项目 `tongjia-ime` 及签名策略 `release-signing`（绑定本仓库 `main` 分支工作流）；
-   - 在 GitHub Actions 手动运行 **Windows Release & SignPath Code Signing**（勾选 `sign=true`），核验 `Get-AuthenticodeSignature` 返回 `Valid`。
-
----
-
-## 三、干净 Windows 虚拟机人工实测矩阵
+## 二、干净 Windows 虚拟机人工实测矩阵
 
 ### 1. 安装、升级与卸载闭环
 - [ ] **干净 Windows 10 x64 & Windows 11 x64（普通非管理员账户 + 标准管理员账户）**：首次安装、设为默认输入法、取消勾选默认输入法、系统重启后状态保持。

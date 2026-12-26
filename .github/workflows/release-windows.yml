@@ -1,4 +1,4 @@
-name: Windows Release & SignPath Code Signing
+name: Windows Release Build
 
 on:
   workflow_dispatch:
@@ -11,11 +11,6 @@ on:
         options:
           - keyboard
           - full
-      sign:
-        description: 'Submit release binaries to SignPath Foundation for Authenticode signing'
-        required: false
-        default: false
-        type: boolean
 
 permissions:
   contents: read
@@ -63,31 +58,10 @@ jobs:
           Copy-Item target/release/tj-settings.exe release-stage/
           Get-FileHash release-stage/* -Algorithm SHA256 | Format-Table -AutoSize
 
-      - name: Upload unsigned staging artifact
+      - name: Upload release staging artifact
+        id: upload
         uses: actions/upload-artifact@v4
         with:
-          name: tongjia-windows-x64-${{ inputs.edition }}-unsigned
+          name: tongjia-windows-x64-${{ inputs.edition }}
           path: release-stage/
           if-no-files-found: error
-
-      - name: Submit to SignPath Foundation (when enabled and secrets configured)
-        if: ${{ inputs.sign && secrets.SIGNPATH_API_TOKEN != '' && secrets.SIGNPATH_ORGANIZATION_ID != '' }}
-        uses: signpath/github-action-submit-signing-request@v1
-        with:
-          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
-          project-slug: tongjia-ime
-          signing-policy-slug: release-signing
-          github-artifact-id: ${{ steps.upload.outputs.artifact-id }}
-          wait-for-completion: true
-          output-artifact-directory: signed-release
-
-      - name: Verify Authenticode signature (when signed)
-        if: ${{ inputs.sign && secrets.SIGNPATH_API_TOKEN != '' && secrets.SIGNPATH_ORGANIZATION_ID != '' }}
-        shell: pwsh
-        run: |
-          Get-ChildItem signed-release -File | ForEach-Object {
-            $sig = Get-AuthenticodeSignature $_.FullName
-            Write-Host "$($_.Name): Status=$($sig.Status) Subject=$($sig.SignerCertificate.Subject)"
-            if ($sig.Status -ne 'Valid') { exit 1 }
-          }
