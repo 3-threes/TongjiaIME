@@ -928,6 +928,23 @@
     voiceDownloadPercent: 0,
     statsPrivacy: false,
     statsSceneTab: 'auto',
+    recorder: {
+      loadedOnce: false,
+      source: 'both',
+      query: '',
+      status: { active: false },
+      items: [],
+      retryEngines: [],
+      activeDoc: null,
+      audioDocId: '',
+      starOnly: false,
+      stopping: false,
+      importing: false,
+      summarizing: false,
+      asking: false,
+      loadingDoc: false,
+      loadingAudio: false
+    },
     data: null
   };
 

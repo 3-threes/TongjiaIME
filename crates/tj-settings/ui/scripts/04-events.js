@@ -720,20 +720,27 @@
       };
     });
 
-    // AI 子页切换（文字 AI / 语音 AI）、下拉、用量明细与自定义提示词弹窗
+    // AI 子页切换（文字 AI / 语音 AI / 录音笔）、下拉、用量明细与自定义提示词弹窗
     root.querySelectorAll('[data-ai-subtab]').forEach(btn => {
       btn.onclick = () => {
-        const next = btn.dataset.aiSubtab === 'voice' ? 'voice' : 'text';
+        const raw = btn.dataset.aiSubtab;
+        const next = raw === 'voice' ? 'voice' : (raw === 'recorder' ? 'recorder' : 'text');
         if (state.aiSubTab !== next) {
           state.aiSubTab = next;
           state.aiProviderDropOpen = false;
           state.aiModelDropOpen = false;
           state.voiceStyleOpen = false;
           state.voiceTransOpen = false;
+          if (next === 'recorder') {
+            state.recorder.loadedOnce = false;
+          }
           render();
         }
       };
     });
+    if (typeof bindRecorderEvents === 'function') {
+      bindRecorderEvents(root);
+    }
     const btnAiProviderDrop = $('#btnAiProviderDrop');
     if (btnAiProviderDrop) {
       btnAiProviderDrop.onclick = (e) => {

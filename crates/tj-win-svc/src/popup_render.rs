@@ -4880,6 +4880,11 @@ pub(crate) unsafe extern "system" fn popup_wnd_proc(
                             vc.on_retry_last_hotkey(&ctx.core);
                         }
                     }
+                    HOTKEY_RECORDER_TOGGLE_ID => {
+                        if let Some(vc) = VOICE_CTRL.get() {
+                            vc.recorder_toggle_hotkey(&ctx.core);
+                        }
+                    }
                     _ => {}
                 }
             }

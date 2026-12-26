@@ -10,10 +10,11 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use windows::core::{GUID, PCWSTR};
 use windows::Win32::Media::Audio::{
-    eCapture, eConsole, IAudioCaptureClient, IAudioClient, IMMDevice, IMMDeviceEnumerator,
-    MMDeviceEnumerator, AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED,
-    AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
-    DEVICE_STATE_ACTIVE, WAVEFORMATEX, WAVEFORMATEXTENSIBLE,
+    eCapture, eConsole, eRender, IAudioCaptureClient, IAudioClient, IMMDevice,
+    IMMDeviceEnumerator, MMDeviceEnumerator, AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED,
+    AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_LOOPBACK,
+    AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, DEVICE_STATE_ACTIVE, WAVEFORMATEX,
+    WAVEFORMATEXTENSIBLE,
 };
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
@@ -866,6 +867,323 @@ fn mic_test_db_level(samples: &[f32]) -> f32 {
     const MIN_DB: f32 = -56.0;
     const MAX_DB: f32 = -4.0;
     ((db - MIN_DB) / (MAX_DB - MIN_DB)).clamp(0.0, 1.0)
+}
+
+/// AI 录音笔流式采集源：支持麦克风输入或 Windows 原生系统音频内录（WASAPI Loopback）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AudioStreamSource {
+    Mic,
+    SystemLoopback,
+}
+
+/// 连续无时长上限的 WASAPI 流式采集句柄（专供 AI 录音笔双路采集与实时切片）。
+pub struct StreamCaptureHandle {
+    stop_flag: Arc<AtomicBool>,
+    handle: Option<JoinHandle<()>>,
+    error: Arc<Mutex<Option<String>>>,
+}
+
+impl StreamCaptureHandle {
+    /// 启动流式采集线程，周期性将 16 kHz 单声道 PCM 块回调给 `on_chunk(pcm_16k, rms)`。
+    pub fn start<F>(
+        source: AudioStreamSource,
+        device_id: Option<String>,
+        paused: Arc<AtomicBool>,
+        meter: Option<Arc<LiveMeter>>,
+        mut on_chunk: F,
+    ) -> Self
+    where
+        F: FnMut(&[f32], f32) + Send + 'static,
+    {
+        let stop_flag = Arc::new(AtomicBool::new(false));
+        let error = Arc::new(Mutex::new(None));
+        let stop_c = Arc::clone(&stop_flag);
+        let err_c = Arc::clone(&error);
+
+        let name = match source {
+            AudioStreamSource::Mic => "tj-rec-mic",
+            AudioStreamSource::SystemLoopback => "tj-rec-loopback",
+        };
+        let handle = thread::Builder::new()
+            .name(name.into())
+            .spawn(move || {
+                let res = unsafe {
+                    run_wasapi_stream(
+                        source,
+                        device_id.as_deref(),
+                        &stop_c,
+                        &paused,
+                        meter.as_deref(),
+                        &mut on_chunk,
+                    )
+                };
+                if let Err(e) = res {
+                    if let Ok(mut g) = err_c.lock() {
+                        *g = Some(e);
+                    }
+                }
+            })
+            .ok();
+
+        Self {
+            stop_flag,
+            handle,
+            error,
+        }
+    }
+
+    pub fn last_error(&self) -> Option<String> {
+        self.error.lock().ok().and_then(|g| g.clone())
+    }
+
+    pub fn stop_and_join(&mut self) {
+        self.stop_flag.store(true, Ordering::SeqCst);
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+    }
+}
+
+impl Drop for StreamCaptureHandle {
+    fn drop(&mut self) {
+        self.stop_and_join();
+    }
+}
+
+unsafe fn run_wasapi_stream(
+    source: AudioStreamSource,
+    device_id: Option<&str>,
+    stop: &AtomicBool,
+    paused: &AtomicBool,
+    meter: Option<&LiveMeter>,
+    on_chunk: &mut dyn FnMut(&[f32], f32),
+) -> Result<(), String> {
+    let com_hr = CoInitializeEx(None, COINIT_MULTITHREADED);
+    let com_inited = com_hr.is_ok();
+    let res = run_wasapi_stream_inner(source, device_id, stop, paused, meter, on_chunk);
+    if com_inited {
+        CoUninitialize();
+    }
+    res
+}
+
+unsafe fn run_wasapi_stream_inner(
+    source: AudioStreamSource,
+    device_id: Option<&str>,
+    stop: &AtomicBool,
+    paused: &AtomicBool,
+    meter: Option<&LiveMeter>,
+    on_chunk: &mut dyn FnMut(&[f32], f32),
+) -> Result<(), String> {
+    let enumerator: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
+        .map_err(|e| format!("音频系统初始化失败：{e}"))?;
+    let device = match source {
+        AudioStreamSource::Mic => open_capture_device(&enumerator, device_id)?,
+        AudioStreamSource::SystemLoopback => enumerator
+            .GetDefaultAudioEndpoint(eRender, eConsole)
+            .map_err(|_| "未检测到可用的系统音频输出设备".to_string())?,
+    };
+    let client: IAudioClient = device
+        .Activate(CLSCTX_ALL, None)
+        .map_err(|e| format!("无法打开音频设备：{e}"))?;
+
+    let base_flags = match source {
+        AudioStreamSource::Mic => 0,
+        AudioStreamSource::SystemLoopback => AUDCLNT_STREAMFLAGS_LOOPBACK,
+    };
+    let buf_duration_100ns = 1_000_000i64; // 100 ms 缓冲
+    let (sample_rate, channels, kind) = if source == AudioStreamSource::Mic {
+        let desired = WAVEFORMATEX {
+            wFormatTag: FMT_IEEE_FLOAT,
+            nChannels: 1,
+            nSamplesPerSec: TARGET_SAMPLE_RATE,
+            nAvgBytesPerSec: TARGET_SAMPLE_RATE * 4,
+            nBlockAlign: 4,
+            wBitsPerSample: 32,
+            cbSize: 0,
+        };
+        let auto_flags =
+            AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+        if client
+            .Initialize(
+                AUDCLNT_SHAREMODE_SHARED,
+                auto_flags,
+                buf_duration_100ns,
+                0,
+                &desired,
+                None,
+            )
+            .is_ok()
+        {
+            (TARGET_SAMPLE_RATE, 1usize, SampleKind::F32)
+        } else {
+            let mix_ptr = client
+                .GetMixFormat()
+                .map_err(|e| format!("读取麦克风格式失败：{e}"))?;
+            let mix = *mix_ptr;
+            let kind = detect_sample_kind(mix_ptr);
+            let init_res = client.Initialize(
+                AUDCLNT_SHAREMODE_SHARED,
+                0,
+                buf_duration_100ns,
+                0,
+                mix_ptr,
+                None,
+            );
+            CoTaskMemFree(Some(mix_ptr as *const _));
+            init_res.map_err(|e| format!("麦克风初始化失败：{e}"))?;
+            (mix.nSamplesPerSec, mix.nChannels.max(1) as usize, kind)
+        }
+    } else {
+        // Loopback 必须以设备当前 MixFormat 初始化，再软件下混单声道并重采样到 16 kHz
+        let mix_ptr = client
+            .GetMixFormat()
+            .map_err(|e| format!("读取系统音频格式失败：{e}"))?;
+        let mix = *mix_ptr;
+        let kind = detect_sample_kind(mix_ptr);
+        let init_res = client.Initialize(
+            AUDCLNT_SHAREMODE_SHARED,
+            base_flags,
+            buf_duration_100ns,
+            0,
+            mix_ptr,
+            None,
+        );
+        CoTaskMemFree(Some(mix_ptr as *const _));
+        init_res.map_err(|e| format!("系统内录初始化失败：{e}"))?;
+        (mix.nSamplesPerSec, mix.nChannels.max(1) as usize, kind)
+    };
+
+    let capture: IAudioCaptureClient = client
+        .GetService()
+        .map_err(|e| format!("创建流式录音通道失败：{e}"))?;
+    client
+        .Start()
+        .map_err(|e| format!("启动流式录音失败：{e}"))?;
+
+    let flush_threshold = ((sample_rate as usize) * 80 / 1000).max(256); // 每 ~80ms 推一次 16k 块
+    let mut raw_acc: Vec<f32> = Vec::with_capacity(flush_threshold * 2);
+    let mut smooth_rms = 0.0f32;
+    let mut smooth_bands = [0.0f32; 5];
+    let mut last_packet_at = Instant::now();
+
+    while !stop.load(Ordering::Relaxed) {
+        let mut got_packet = false;
+        loop {
+            let packet_frames = match capture.GetNextPacketSize() {
+                Ok(n) => n,
+                Err(_) => break,
+            };
+            if packet_frames == 0 {
+                break;
+            }
+            got_packet = true;
+            last_packet_at = Instant::now();
+            let mut data_ptr = std::ptr::null_mut();
+            let mut num_frames = 0u32;
+            let mut flags = 0u32;
+            if capture
+                .GetBuffer(&mut data_ptr, &mut num_frames, &mut flags, None, None)
+                .is_err()
+            {
+                break;
+            }
+            let nf = num_frames as usize;
+            let is_paused = paused.load(Ordering::Relaxed);
+            if !is_paused {
+                if (flags & (AUDCLNT_BUFFERFLAGS_SILENT.0 as u32)) != 0 || data_ptr.is_null() {
+                    raw_acc.resize(raw_acc.len() + nf, 0.0);
+                } else {
+                    append_mono(&mut raw_acc, data_ptr, nf, channels, kind);
+                }
+            }
+            let _ = capture.ReleaseBuffer(num_frames);
+
+            if raw_acc.len() >= flush_threshold {
+                let pcm_16k = if sample_rate == TARGET_SAMPLE_RATE {
+                    std::mem::take(&mut raw_acc)
+                } else {
+                    let out = tj_asr::wav::resample_to_16k(&raw_acc, sample_rate);
+                    raw_acc.clear();
+                    out
+                };
+                if !pcm_16k.is_empty() {
+                    let sq: f32 = pcm_16k.iter().map(|v| v * v).sum();
+                    let rms = (sq / pcm_16k.len() as f32).sqrt();
+                    if let Some(m) = meter {
+                        let lvl = mic_test_db_level(&pcm_16k);
+                        let a = if lvl > smooth_rms { 0.55 } else { 0.25 };
+                        smooth_rms = smooth_rms * (1.0 - a) + lvl * a;
+                        if smooth_rms < 0.015 {
+                            smooth_rms = 0.0;
+                        }
+                        let permille = (smooth_rms * 1000.0).round().clamp(0.0, 1000.0) as u32;
+                        let prev_lvl = m.level_permille.load(Ordering::Relaxed);
+                        if permille >= prev_lvl || source == AudioStreamSource::Mic {
+                            m.level_permille.store(permille, Ordering::Relaxed);
+                        }
+                        let win_len = (TARGET_SAMPLE_RATE as usize * 24 / 1000).min(pcm_16k.len());
+                        let bands = compute_five_voice_bands(
+                            &pcm_16k[pcm_16k.len() - win_len..],
+                            TARGET_SAMPLE_RATE as f32,
+                            0.008,
+                        );
+                        for i in 0..5 {
+                            let target = (bands[i].clamp(0.0, 1.0).powf(0.65) * 0.65
+                                + smooth_rms * 0.35)
+                                .clamp(0.0, 1.0);
+                            let ba = if target > smooth_bands[i] { 0.52 } else { 0.25 };
+                            smooth_bands[i] = smooth_bands[i] * (1.0 - ba) + target * ba;
+                            let bv = (smooth_bands[i] * 1000.0).round().clamp(0.0, 1000.0) as u32;
+                            let prev_b = m.bands[i].load(Ordering::Relaxed);
+                            if bv >= prev_b || source == AudioStreamSource::Mic {
+                                m.bands[i].store(bv, Ordering::Relaxed);
+                            }
+                        }
+                    }
+                    on_chunk(&pcm_16k, rms);
+                }
+            }
+        }
+
+        if !got_packet {
+            if let Some(m) = meter {
+                if paused.load(Ordering::Relaxed)
+                    || (source == AudioStreamSource::Mic
+                        && last_packet_at.elapsed() > Duration::from_millis(80))
+                {
+                    smooth_rms *= 0.72;
+                    if smooth_rms < 0.015 {
+                        smooth_rms = 0.0;
+                    }
+                    m.level_permille
+                        .store((smooth_rms * 1000.0) as u32, Ordering::Relaxed);
+                    for i in 0..5 {
+                        smooth_bands[i] *= 0.72;
+                        m.bands[i]
+                            .store((smooth_bands[i] * 1000.0) as u32, Ordering::Relaxed);
+                    }
+                }
+            }
+            thread::sleep(Duration::from_millis(12));
+        }
+    }
+
+    if !raw_acc.is_empty() && !paused.load(Ordering::Relaxed) {
+        let pcm_16k = if sample_rate == TARGET_SAMPLE_RATE {
+            std::mem::take(&mut raw_acc)
+        } else {
+            tj_asr::wav::resample_to_16k(&raw_acc, sample_rate)
+        };
+        if !pcm_16k.is_empty() {
+            let sq: f32 = pcm_16k.iter().map(|v| v * v).sum();
+            let rms = (sq / pcm_16k.len() as f32).sqrt();
+            on_chunk(&pcm_16k, rms);
+        }
+    }
+
+    let _ = client.Stop();
+    Ok(())
 }
 
 #[cfg(test)]

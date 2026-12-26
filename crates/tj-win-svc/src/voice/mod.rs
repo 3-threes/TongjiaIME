@@ -20,6 +20,7 @@ pub mod llm;
 pub(crate) mod model_cache;
 pub mod overlay;
 pub mod phrases;
+pub mod recorder;
 pub mod styles;
 mod target;
 use target::inspect_foreground_tsf;
@@ -322,6 +323,19 @@ struct CachedVoiceClip {
     last_engine: String,
 }
 
+struct ActiveRecorderHandle {
+    state: recorder::SharedRecorderState,
+    paused: Arc<AtomicBool>,
+    meter: Arc<capture::LiveMeter>,
+    mic_capture: Option<capture::StreamCaptureHandle>,
+    sys_capture: Option<capture::StreamCaptureHandle>,
+    mic_splitter: Arc<Mutex<recorder::SegmentSplitter>>,
+    sys_splitter: Arc<Mutex<recorder::SegmentSplitter>>,
+    wav_writer: Arc<Mutex<Option<recorder::StreamingWavWriter>>>,
+    chunk_tx: Option<std::sync::mpsc::Sender<recorder::PendingSpeechChunk>>,
+    worker: Option<thread::JoinHandle<()>>,
+}
+
 pub struct VoiceController {
     data_dir: PathBuf,
     api_key_path: PathBuf,
@@ -329,6 +343,8 @@ pub struct VoiceController {
     vocab_path: PathBuf,
     history: VoiceHistoryStore,
     styles: AiStyleStore,
+    recorder_store: Arc<recorder::RecorderStore>,
+    active_recorder: Mutex<Option<ActiveRecorderHandle>>,
     recent_audio: Mutex<VecDeque<CachedVoiceClip>>,
     next_clip_id: AtomicUsize,
     notify_hwnd: isize,
@@ -356,6 +372,7 @@ impl VoiceController {
         let vocab_path = prefs_dir.join("voice_vocab.txt");
         let history_path = prefs_dir.join("voice_history.jsonl");
         let styles_path = prefs_dir.join("ai_styles.json");
+        let recordings_dir = prefs_dir.join("recordings");
         Self {
             data_dir,
             api_key_path,
@@ -363,6 +380,8 @@ impl VoiceController {
             vocab_path,
             history: VoiceHistoryStore::open(history_path),
             styles: AiStyleStore::open(styles_path),
+            recorder_store: Arc::new(recorder::RecorderStore::open(recordings_dir)),
+            active_recorder: Mutex::new(None),
             recent_audio: Mutex::new(VecDeque::with_capacity(MAX_RECENT_AUDIO_CLIPS)),
             next_clip_id: AtomicUsize::new(1),
             notify_hwnd,
@@ -2784,6 +2803,873 @@ impl VoiceController {
             }
             VoiceRoute::Unavailable => Err("尚未准备可用的语音识别引擎".into()),
         }
+    }
+
+    /* ==================== AI 录音笔控制与归档 ==================== */
+
+    fn recorder_transcribe_pcm(
+        &self,
+        prefs: &UserPrefs,
+        pcm_16k: &[f32],
+        engine_override: Option<&str>,
+    ) -> Result<(String, String, String), String> {
+        if pcm_16k.len() < 3_200 {
+            return Ok((String::new(), String::new(), String::new()));
+        }
+        let enhanced = enhance::enhance_speech_16k(pcm_16k);
+        if enhanced.likely_noise_only {
+            return Ok((String::new(), String::new(), String::new()));
+        }
+        let speech = match self.filter_speech_with_vad(&enhanced.pcm) {
+            Some(trimmed) if trimmed.len() >= 2_400 => trimmed,
+            _ => return Ok((String::new(), String::new(), String::new())),
+        };
+        let padded = enhance::pad_speech_edges_16k(&speech, 90);
+        let vocab_entries = llm::parse_vocab_lines(&self.read_vocab_raw());
+        let hotwords: Vec<String> = vocab_entries.iter().map(|e| e.term.clone()).collect();
+        let cloud_prompt = enhance::build_cloud_hotword_prompt(&hotwords);
+        let audio_ms = (padded.len() as u64) / 16;
+
+        let (raw, engine_label) = match engine_override.map(str::trim).filter(|s| !s.is_empty() && *s != "auto") {
+            Some("local:standard") => {
+                let model = self.get_or_load_recognizer_for("standard")?;
+                let started = Instant::now();
+                let txt = model
+                    .transcribe(&padded, prefs.voice_punctuate, &prefs.voice_language, &hotwords)
+                    .map_err(|e| e.to_string())?;
+                crate::record_voice_ai_usage(false, audio_ms, started.elapsed().as_millis() as u64);
+                (txt, "本地 X-ASR".to_string())
+            }
+            Some("local:large") => {
+                let model = self.get_or_load_recognizer_for("large")?;
+                let started = Instant::now();
+                let txt = model
+                    .transcribe(&padded, prefs.voice_punctuate, &prefs.voice_language, &hotwords)
+                    .map_err(|e| e.to_string())?;
+                crate::record_voice_ai_usage(false, audio_ms, started.elapsed().as_millis() as u64);
+                (txt, "本地 Qwen3-ASR".to_string())
+            }
+            Some("cloud") => {
+                if !self.has_usable_cloud(prefs) {
+                    return Err("尚未配置云端语音接口".into());
+                }
+                let api_key = cloud::load_encrypted_api_key(&self.api_key_path);
+                let cfg = CloudConfig {
+                    base_url: prefs.voice_cloud_base_url.clone(),
+                    api_key,
+                    model: prefs.voice_cloud_model.clone(),
+                    language: prefs.voice_language.clone(),
+                };
+                let started = Instant::now();
+                let txt = cloud::transcribe_cloud_with_prompt(&cfg, &padded, cloud_prompt.as_deref())?;
+                crate::record_voice_ai_usage(true, audio_ms, started.elapsed().as_millis() as u64);
+                (txt, "云端语音".to_string())
+            }
+            _ => {
+                let (txt, used_cloud, _) = self.transcribe_with_prefs(
+                    prefs,
+                    &padded,
+                    cloud_prompt.as_deref(),
+                    &hotwords,
+                )?;
+                let lbl = if used_cloud {
+                    "云端语音".to_string()
+                } else if self
+                    .resolve_active_local_dir(&prefs.voice_local_model)
+                    .is_some_and(|(t, _)| t == "large")
+                {
+                    "本地 Qwen3-ASR".to_string()
+                } else {
+                    "本地 X-ASR".to_string()
+                };
+                (txt, lbl)
+            }
+        };
+
+        let raw_clean = raw.trim().to_string();
+        if raw_clean.is_empty() || enhance::is_likely_hallucination(&raw_clean, enhanced.snr_ratio < 2.1) {
+            return Ok((String::new(), String::new(), engine_label));
+        }
+        let with_vocab = llm::apply_vocab_replacements(&raw_clean, &vocab_entries);
+        let polished = enhance::polish_local_fast(&with_vocab, prefs.auto_space);
+        Ok((raw_clean, polished, engine_label))
+    }
+
+    pub fn recorder_is_active(&self) -> bool {
+        self.active_recorder
+            .lock()
+            .ok()
+            .is_some_and(|g| g.is_some())
+    }
+
+    pub fn recorder_start(
+        self: &Arc<Self>,
+        core: &Arc<ServiceCore>,
+        source_str: &str,
+        custom_title: Option<&str>,
+    ) -> Result<recorder::RecorderStatusDto, String> {
+        let prefs = core.snapshot_prefs();
+        let active_local = self.resolve_active_local_dir(&prefs.voice_local_model);
+        let local_ready = active_local.is_some();
+        let local_multilingual = active_local.as_ref().is_some_and(|(t, _)| t == "large");
+        let cloud_ready = self.has_usable_cloud(&prefs);
+        let route_check = select_voice_route(
+            &prefs.voice_engine,
+            0,
+            &prefs.voice_language,
+            local_ready,
+            local_multilingual,
+            cloud_ready,
+            prefs.voice_cloud_fallback_local,
+        );
+        if route_check == VoiceRoute::Unavailable {
+            return Err("尚未准备可用的语音识别引擎，请先下载离线语音模型或配置云端语音 API".into());
+        }
+
+        let mut guard = self.active_recorder.lock().unwrap();
+        if guard.is_some() {
+            drop(guard);
+            return Ok(self.recorder_status());
+        }
+        // 避免与测麦独占冲突
+        self.stop_mic_test();
+
+        let source = recorder::RecorderSource::from_str_lossy(source_str);
+        let id = recorder::RecorderStore::new_id();
+        let prefix = if source == recorder::RecorderSource::Both {
+            "会议录音"
+        } else {
+            "录音"
+        };
+        let title = custom_title
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.chars().take(60).collect::<String>())
+            .unwrap_or_else(|| recorder::default_recording_title(prefix));
+        let now_ms = recorder::now_epoch_ms();
+        let audio_file = format!("{id}.wav");
+        let audio_path = self.recorder_store.audio_path(&id);
+        let writer = recorder::StreamingWavWriter::create(&audio_path)?;
+        let wav_writer = Arc::new(Mutex::new(Some(writer)));
+
+        let doc = recorder::RecordingDoc {
+            meta: recorder::RecordingMeta {
+                id: id.clone(),
+                title,
+                created_at_ms: now_ms,
+                duration_ms: 0,
+                source: source.as_str().into(),
+                audio_file,
+                segment_count: 0,
+                starred_count: 0,
+                summary_ready: false,
+                summary_kind: String::new(),
+                engine_label: String::new(),
+                preview: String::new(),
+            },
+            segments: Vec::new(),
+            markers: Vec::new(),
+            summary_md: String::new(),
+            summary_kind: String::new(),
+            qa_history: Vec::new(),
+        };
+        let _ = self.recorder_store.save_doc(&doc);
+
+        let shared_state: recorder::SharedRecorderState =
+            Arc::new(Mutex::new(recorder::ActiveRecorderState {
+                doc,
+                source,
+                paused: false,
+                finalizing: false,
+                pending_chunks: 0,
+                next_seg_id: 1,
+                last_error: String::new(),
+                accumulated_ms: 0,
+                resumed_at_epoch_ms: now_ms,
+            }));
+
+        let paused = Arc::new(AtomicBool::new(false));
+        let meter = Arc::new(capture::LiveMeter::default());
+        let mic_speaker = if source == recorder::RecorderSource::Both {
+            "我"
+        } else {
+            ""
+        };
+        let sys_speaker = if source == recorder::RecorderSource::Both {
+            "对方"
+        } else {
+            ""
+        };
+        let mic_splitter = Arc::new(Mutex::new(recorder::SegmentSplitter::new(mic_speaker)));
+        let sys_splitter = Arc::new(Mutex::new(recorder::SegmentSplitter::new(sys_speaker)));
+
+        let (chunk_tx, chunk_rx) = std::sync::mpsc::channel::<recorder::PendingSpeechChunk>();
+
+        // 后台串行转写线程：按切片到来顺序逐段转写并实时落盘
+        let vc_c = Arc::clone(self);
+        let core_c = Arc::clone(core);
+        let state_w = Arc::clone(&shared_state);
+        let store_w = Arc::clone(&self.recorder_store);
+        let worker = thread::Builder::new()
+            .name("tj-recorder-asr".into())
+            .spawn(move || {
+                for chunk in chunk_rx {
+                    let prefs_now = core_c.snapshot_prefs();
+                    let res = vc_c.recorder_transcribe_pcm(&prefs_now, &chunk.pcm_16k, None);
+                    if let Ok(mut st) = state_w.lock() {
+                        st.pending_chunks = st.pending_chunks.saturating_sub(1);
+                        match res {
+                            Ok((raw, polished, engine_lbl)) => {
+                                if !engine_lbl.is_empty() {
+                                    st.doc.meta.engine_label = engine_lbl;
+                                }
+                                if !polished.is_empty() {
+                                    let seg_id = st.next_seg_id;
+                                    st.next_seg_id += 1;
+                                    let hit_marker = st.doc.markers.iter().any(|&m| {
+                                        m + 1500 >= chunk.start_ms && m <= chunk.end_ms + 1500
+                                    });
+                                    st.doc.segments.push(recorder::TranscriptSegment {
+                                        id: seg_id,
+                                        start_ms: chunk.start_ms,
+                                        end_ms: chunk.end_ms,
+                                        speaker: chunk.speaker,
+                                        text: polished,
+                                        raw_text: raw,
+                                        starred: hit_marker,
+                                    });
+                                    st.doc.meta.duration_ms = st.elapsed_ms();
+                                    recorder::refresh_meta_stats(&mut st.doc);
+                                    let snap = st.doc.clone();
+                                    drop(st);
+                                    let _ = store_w.save_doc(&snap);
+                                }
+                            }
+                            Err(e) => {
+                                st.last_error = e;
+                            }
+                        }
+                    }
+                }
+            })
+            .ok();
+
+        let mic_id = (!prefs.voice_mic_id.trim().is_empty() && prefs.voice_mic_id != "default")
+            .then(|| prefs.voice_mic_id.clone());
+
+        let mic_capture = if matches!(
+            source,
+            recorder::RecorderSource::Mic | recorder::RecorderSource::Both
+        ) {
+            let st_c = Arc::clone(&shared_state);
+            let sp_c = Arc::clone(&mic_splitter);
+            let wav_c = Arc::clone(&wav_writer);
+            let tx_c = chunk_tx.clone();
+            Some(capture::StreamCaptureHandle::start(
+                capture::AudioStreamSource::Mic,
+                mic_id,
+                Arc::clone(&paused),
+                Some(Arc::clone(&meter)),
+                move |pcm_16k, rms| {
+                    if let Ok(mut w) = wav_c.lock() {
+                        if let Some(writer) = w.as_mut() {
+                            let _ = writer.append_f32(pcm_16k);
+                        }
+                    }
+                    let now_rel = st_c.lock().map(|s| s.elapsed_ms()).unwrap_or(0);
+                    let cut = sp_c
+                        .lock()
+                        .ok()
+                        .and_then(|mut sp| sp.push(pcm_16k, rms, now_rel));
+                    if let Some(chunk) = cut {
+                        if let Ok(mut s) = st_c.lock() {
+                            s.pending_chunks += 1;
+                        }
+                        let _ = tx_c.send(chunk);
+                    }
+                },
+            ))
+        } else {
+            None
+        };
+
+        let sys_capture = if matches!(
+            source,
+            recorder::RecorderSource::System | recorder::RecorderSource::Both
+        ) {
+            let st_c = Arc::clone(&shared_state);
+            let sp_c = Arc::clone(&sys_splitter);
+            let wav_c = Arc::clone(&wav_writer);
+            let write_wav = source == recorder::RecorderSource::System;
+            let tx_c = chunk_tx.clone();
+            Some(capture::StreamCaptureHandle::start(
+                capture::AudioStreamSource::SystemLoopback,
+                None,
+                Arc::clone(&paused),
+                Some(Arc::clone(&meter)),
+                move |pcm_16k, rms| {
+                    if write_wav {
+                        if let Ok(mut w) = wav_c.lock() {
+                            if let Some(writer) = w.as_mut() {
+                                let _ = writer.append_f32(pcm_16k);
+                            }
+                        }
+                    }
+                    let now_rel = st_c.lock().map(|s| s.elapsed_ms()).unwrap_or(0);
+                    let cut = sp_c
+                        .lock()
+                        .ok()
+                        .and_then(|mut sp| sp.push(pcm_16k, rms, now_rel));
+                    if let Some(chunk) = cut {
+                        if let Ok(mut s) = st_c.lock() {
+                            s.pending_chunks += 1;
+                        }
+                        let _ = tx_c.send(chunk);
+                    }
+                },
+            ))
+        } else {
+            None
+        };
+
+        *guard = Some(ActiveRecorderHandle {
+            state: shared_state,
+            paused,
+            meter,
+            mic_capture,
+            sys_capture,
+            mic_splitter,
+            sys_splitter,
+            wav_writer,
+            chunk_tx: Some(chunk_tx),
+            worker,
+        });
+        drop(guard);
+        self.prepare_recording_async(&prefs);
+        Ok(self.recorder_status())
+    }
+
+    pub fn recorder_toggle_pause(&self) -> Result<recorder::RecorderStatusDto, String> {
+        let guard = self.active_recorder.lock().unwrap();
+        let Some(handle) = guard.as_ref() else {
+            return Err("当前没有正在进行的录音".into());
+        };
+        let now = recorder::now_epoch_ms();
+        if let Ok(mut st) = handle.state.lock() {
+            if !st.paused {
+                st.accumulated_ms = st.elapsed_ms();
+                st.paused = true;
+                handle.paused.store(true, Ordering::SeqCst);
+            } else {
+                st.resumed_at_epoch_ms = now;
+                st.paused = false;
+                handle.paused.store(false, Ordering::SeqCst);
+            }
+        }
+        drop(guard);
+        Ok(self.recorder_status())
+    }
+
+    pub fn recorder_add_marker(&self) -> Result<recorder::RecorderStatusDto, String> {
+        let guard = self.active_recorder.lock().unwrap();
+        let Some(handle) = guard.as_ref() else {
+            return Err("当前没有正在进行的录音".into());
+        };
+        if let Ok(mut st) = handle.state.lock() {
+            let ms = st.elapsed_ms();
+            st.doc.markers.push(ms);
+            if let Some(last) = st.doc.segments.last_mut() {
+                if ms.saturating_sub(last.end_ms) <= 5_000 {
+                    last.starred = true;
+                }
+            }
+            recorder::refresh_meta_stats(&mut st.doc);
+            let snap = st.doc.clone();
+            drop(st);
+            let _ = self.recorder_store.save_doc(&snap);
+        }
+        drop(guard);
+        Ok(self.recorder_status())
+    }
+
+    pub fn recorder_stop(&self) -> Result<recorder::RecordingDoc, String> {
+        let mut handle = {
+            let mut guard = self.active_recorder.lock().unwrap();
+            let Some(h) = guard.take() else {
+                return Err("当前没有正在进行的录音".into());
+            };
+            h
+        };
+
+        let final_elapsed = if let Ok(mut st) = handle.state.lock() {
+            let ms = st.elapsed_ms();
+            st.accumulated_ms = ms;
+            st.finalizing = true;
+            ms
+        } else {
+            0
+        };
+
+        if let Some(mut cap) = handle.mic_capture.take() {
+            cap.stop_and_join();
+        }
+        if let Some(mut cap) = handle.sys_capture.take() {
+            cap.stop_and_join();
+        }
+
+        // 冲刷尾段送入最后一次转写
+        if let Some(tx) = handle.chunk_tx.as_ref() {
+            if let Some(c) = handle
+                .mic_splitter
+                .lock()
+                .ok()
+                .and_then(|mut s| s.flush(final_elapsed))
+            {
+                if let Ok(mut st) = handle.state.lock() {
+                    st.pending_chunks += 1;
+                }
+                let _ = tx.send(c);
+            }
+            if let Some(c) = handle
+                .sys_splitter
+                .lock()
+                .ok()
+                .and_then(|mut s| s.flush(final_elapsed))
+            {
+                if let Ok(mut st) = handle.state.lock() {
+                    st.pending_chunks += 1;
+                }
+                let _ = tx.send(c);
+            }
+        }
+        // 关闭发送端并等待队列尾段转写全部落盘
+        drop(handle.chunk_tx.take());
+        if let Some(w) = handle.worker.take() {
+            let _ = w.join();
+        }
+
+        let wav_dur = handle
+            .wav_writer
+            .lock()
+            .ok()
+            .and_then(|mut g| g.as_mut().and_then(|wr| wr.finalize().ok()))
+            .unwrap_or(0);
+
+        let mut doc = handle.state.lock().unwrap().doc.clone();
+        doc.meta.duration_ms = final_elapsed.max(wav_dur);
+        doc.segments.sort_by_key(|s| (s.start_ms, s.id));
+        recorder::refresh_meta_stats(&mut doc);
+        self.recorder_store.save_doc(&doc)?;
+        Ok(doc)
+    }
+
+    /// 全局快捷键 `Alt + N` 一键开始/停止 AI 录音笔，并以极简浮层轻提示反馈，不打断当前焦点。
+    pub fn recorder_toggle_hotkey(self: &Arc<Self>, core: &Arc<ServiceCore>) {
+        let prefs = core.snapshot_prefs();
+        let (accent, light, material) = resolve_theme_flags(&prefs);
+        let anchor = OverlayAnchor {
+            caret_x: 0,
+            caret_y: 0,
+            caret_h: 0,
+            has_caret: false,
+        };
+        if self.recorder_is_active() {
+            overlay::show(OverlayShowReq {
+                kind: OverlayKind::Notice {
+                    text: "正在收尾 AI 录音笔…".into(),
+                    sub: Some("尾段转写完成后自动保存至「AI → 录音笔」".into()),
+                    tone: NoticeTone::Info,
+                    auto_hide_ms: 2000,
+                },
+                anchor,
+                accent,
+                light,
+                material: material.clone(),
+            });
+            let vc = Arc::clone(self);
+            let _ = thread::Builder::new()
+                .name("tj-recorder-stop-hk".into())
+                .spawn(move || match vc.recorder_stop() {
+                    Ok(doc) => {
+                        overlay::show(OverlayShowReq {
+                            kind: OverlayKind::Notice {
+                                text: format!("录音已保存：{}", doc.meta.title),
+                                sub: Some(format!(
+                                    "共 {} 段 · {}，可在设置页「AI → 录音笔」一键生成纪要",
+                                    doc.segments.len(),
+                                    recorder::format_timestamp_ms(doc.meta.duration_ms)
+                                )),
+                                tone: NoticeTone::Success,
+                                auto_hide_ms: 3600,
+                            },
+                            anchor: OverlayAnchor {
+                                caret_x: 0,
+                                caret_y: 0,
+                                caret_h: 0,
+                                has_caret: false,
+                            },
+                            accent,
+                            light,
+                            material,
+                        });
+                    }
+                    Err(e) => {
+                        overlay::show(OverlayShowReq {
+                            kind: OverlayKind::Notice {
+                                text: "停止录音失败".into(),
+                                sub: Some(e),
+                                tone: NoticeTone::Error,
+                                auto_hide_ms: 3000,
+                            },
+                            anchor: OverlayAnchor {
+                                caret_x: 0,
+                                caret_y: 0,
+                                caret_h: 0,
+                                has_caret: false,
+                            },
+                            accent,
+                            light,
+                            material,
+                        });
+                    }
+                });
+        } else {
+            match self.recorder_start(core, "both", None) {
+                Ok(st) => {
+                    overlay::show(OverlayShowReq {
+                        kind: OverlayKind::Notice {
+                            text: format!("AI 录音笔已开始（{}）", st.title),
+                            sub: Some("双路收音（我 + 对方）· 再按 Alt+N 结束并保存".into()),
+                            tone: NoticeTone::Success,
+                            auto_hide_ms: 2800,
+                        },
+                        anchor,
+                        accent,
+                        light,
+                        material,
+                    });
+                }
+                Err(e) => {
+                    overlay::show(OverlayShowReq {
+                        kind: OverlayKind::Notice {
+                            text: "无法启动 AI 录音笔".into(),
+                            sub: Some(e),
+                            tone: NoticeTone::Warn,
+                            auto_hide_ms: 3200,
+                        },
+                        anchor,
+                        accent,
+                        light,
+                        material,
+                    });
+                }
+            }
+        }
+    }
+
+    pub fn recorder_status(&self) -> recorder::RecorderStatusDto {
+        let guard = self.active_recorder.lock().unwrap();
+        let Some(handle) = guard.as_ref() else {
+            return recorder::RecorderStatusDto::default();
+        };
+        let level = handle.meter.level_permille.load(Ordering::Relaxed);
+        let mut bands = [0u32; 5];
+        for i in 0..5 {
+            bands[i] = handle.meter.bands[i].load(Ordering::Relaxed);
+        }
+        let mic_err = handle
+            .mic_capture
+            .as_ref()
+            .and_then(|c| c.last_error())
+            .unwrap_or_default();
+        let sys_err = handle
+            .sys_capture
+            .as_ref()
+            .and_then(|c| c.last_error())
+            .unwrap_or_default();
+        if let Ok(st) = handle.state.lock() {
+            let err = if !st.last_error.is_empty() {
+                st.last_error.clone()
+            } else if !mic_err.is_empty() {
+                mic_err
+            } else {
+                sys_err
+            };
+            let tail_start = st.doc.segments.len().saturating_sub(12);
+            return recorder::RecorderStatusDto {
+                active: true,
+                paused: st.paused,
+                finalizing: st.finalizing,
+                session_id: st.doc.meta.id.clone(),
+                title: st.doc.meta.title.clone(),
+                source: st.source.as_str().into(),
+                elapsed_ms: st.elapsed_ms(),
+                level,
+                bands,
+                segment_count: st.doc.segments.len(),
+                pending_chunks: st.pending_chunks,
+                markers: st.doc.markers.clone(),
+                recent_segments: st.doc.segments[tail_start..].to_vec(),
+                last_error: err,
+            };
+        }
+        recorder::RecorderStatusDto::default()
+    }
+
+    pub fn recorder_list(&self, query: &str) -> Vec<recorder::RecordingMeta> {
+        self.recorder_store.list(query)
+    }
+
+    pub fn recorder_get(&self, id: &str) -> Option<recorder::RecordingDoc> {
+        self.recorder_store.load_doc(id)
+    }
+
+    pub fn recorder_rename(&self, id: &str, title: &str) -> Result<recorder::RecordingDoc, String> {
+        self.recorder_store.rename(id, title)
+    }
+
+    pub fn recorder_toggle_star(
+        &self,
+        id: &str,
+        seg_id: u64,
+    ) -> Result<recorder::RecordingDoc, String> {
+        self.recorder_store.toggle_segment_star(id, seg_id)
+    }
+
+    pub fn recorder_delete(&self, id: &str) -> bool {
+        self.recorder_store.delete(id)
+    }
+
+    pub fn recorder_read_audio_base64(&self, id: &str) -> Result<String, String> {
+        let path = self.recorder_store.audio_path(id);
+        let bytes = std::fs::read(&path).map_err(|_| "未找到该录音的音频文件".to_string())?;
+        if bytes.len() > 80 * 1024 * 1024 {
+            return Err("音频文件超过 80 MB，暂不支持页内直接预览播放".into());
+        }
+        Ok(recorder::base64_encode(&bytes))
+    }
+
+    /// 外部音视频导入转写（接收由 WebView2 原生解码重采样后的 16kHz Int16 LE PCM Base64）
+    pub fn recorder_import_pcm_base64(
+        &self,
+        core: &Arc<ServiceCore>,
+        title: &str,
+        pcm_i16_b64: &str,
+        engine: &str,
+    ) -> Result<recorder::RecordingDoc, String> {
+        let raw_bytes = recorder::base64_decode(pcm_i16_b64)?;
+        if raw_bytes.len() < 6_400 {
+            return Err("音频过短，无法转写".into());
+        }
+        let mut pcm_16k = Vec::with_capacity(raw_bytes.len() / 2);
+        for pair in raw_bytes.chunks_exact(2) {
+            let v = i16::from_le_bytes([pair[0], pair[1]]);
+            pcm_16k.push(v as f32 / 32768.0);
+        }
+
+        let id = recorder::RecorderStore::new_id();
+        let clean_title = {
+            let t = title.trim();
+            if t.is_empty() {
+                recorder::default_recording_title("导入音频")
+            } else {
+                t.chars().take(60).collect()
+            }
+        };
+        let audio_path = self.recorder_store.audio_path(&id);
+        let dur_ms = recorder::write_wav_16k_mono(&audio_path, &pcm_16k)?;
+
+        let prefs = core.snapshot_prefs();
+        let chunks = recorder::split_pcm_for_offline(&pcm_16k, "");
+        let mut segments = Vec::with_capacity(chunks.len());
+        let mut engine_lbl = String::new();
+        let mut next_id = 1u64;
+        for ch in chunks {
+            let (raw, polished, lbl) =
+                self.recorder_transcribe_pcm(&prefs, &ch.pcm_16k, Some(engine))?;
+            if !lbl.is_empty() {
+                engine_lbl = lbl;
+            }
+            if !polished.is_empty() {
+                segments.push(recorder::TranscriptSegment {
+                    id: next_id,
+                    start_ms: ch.start_ms,
+                    end_ms: ch.end_ms,
+                    speaker: ch.speaker,
+                    text: polished,
+                    raw_text: raw,
+                    starred: false,
+                });
+                next_id += 1;
+            }
+        }
+        let mut doc = recorder::RecordingDoc {
+            meta: recorder::RecordingMeta {
+                id: id.clone(),
+                title: clean_title,
+                created_at_ms: recorder::now_epoch_ms(),
+                duration_ms: dur_ms,
+                source: "import".into(),
+                audio_file: format!("{id}.wav"),
+                segment_count: 0,
+                starred_count: 0,
+                summary_ready: false,
+                summary_kind: String::new(),
+                engine_label: engine_lbl,
+                preview: String::new(),
+            },
+            segments,
+            markers: Vec::new(),
+            summary_md: String::new(),
+            summary_kind: String::new(),
+            qa_history: Vec::new(),
+        };
+        recorder::refresh_meta_stats(&mut doc);
+        self.recorder_store.save_doc(&doc)?;
+        Ok(doc)
+    }
+
+    /// 换引擎重转已保存录音（从落盘 WAV 重新切片并按指定引擎转写）
+    pub fn recorder_retranscribe(
+        &self,
+        core: &Arc<ServiceCore>,
+        id: &str,
+        engine: &str,
+    ) -> Result<recorder::RecordingDoc, String> {
+        let mut doc = self
+            .recorder_store
+            .load_doc(id)
+            .ok_or_else(|| "未找到该录音记录".to_string())?;
+        let pcm_16k = recorder::read_wav_16k_mono(&self.recorder_store.audio_path(id))?;
+        let prefs = core.snapshot_prefs();
+        let chunks = recorder::split_pcm_for_offline(&pcm_16k, "");
+        let mut segments = Vec::with_capacity(chunks.len());
+        let mut engine_lbl = String::new();
+        let mut next_id = 1u64;
+        for ch in chunks {
+            let (raw, polished, lbl) =
+                self.recorder_transcribe_pcm(&prefs, &ch.pcm_16k, Some(engine))?;
+            if !lbl.is_empty() {
+                engine_lbl = lbl;
+            }
+            if !polished.is_empty() {
+                let hit_marker = doc
+                    .markers
+                    .iter()
+                    .any(|&m| m + 1500 >= ch.start_ms && m <= ch.end_ms + 1500);
+                segments.push(recorder::TranscriptSegment {
+                    id: next_id,
+                    start_ms: ch.start_ms,
+                    end_ms: ch.end_ms,
+                    speaker: ch.speaker,
+                    text: polished,
+                    raw_text: raw,
+                    starred: hit_marker,
+                });
+                next_id += 1;
+            }
+        }
+        doc.segments = segments;
+        if !engine_lbl.is_empty() {
+            doc.meta.engine_label = engine_lbl;
+        }
+        recorder::refresh_meta_stats(&mut doc);
+        self.recorder_store.save_doc(&doc)?;
+        Ok(doc)
+    }
+
+    /// 一键生成结构化 AI 纪要（会议纪要 / 行动待办 / 按主题归类 / 极简摘要）
+    pub fn recorder_generate_summary(
+        &self,
+        core: &Arc<ServiceCore>,
+        id: &str,
+        kind: &str,
+    ) -> Result<recorder::RecordingDoc, String> {
+        let mut doc = self
+            .recorder_store
+            .load_doc(id)
+            .ok_or_else(|| "未找到该录音记录".to_string())?;
+        let prefs = core.snapshot_prefs();
+        let cfg = self.build_llm_config(&prefs);
+        if cfg.api_key.trim().is_empty() && !is_local_http_endpoint(&cfg.base_url) {
+            return Err("请先在「AI → 文字 AI」配置模型 API Key".into());
+        }
+        let transcript = recorder::render_transcript_plain(&doc);
+        let (suggested_title, summary_md) = llm::summarize_recording(&cfg, kind, &transcript)?;
+        if let Some(new_title) = suggested_title {
+            if doc.meta.title.starts_with("录音 ")
+                || doc.meta.title.starts_with("会议录音 ")
+                || doc.meta.title.starts_with("导入音频 ")
+            {
+                doc.meta.title = new_title;
+            }
+        }
+        doc.summary_md = summary_md;
+        doc.summary_kind = kind.to_string();
+        recorder::refresh_meta_stats(&mut doc);
+        self.recorder_store.save_doc(&doc)?;
+        Ok(doc)
+    }
+
+    /// 针对录音逐字稿自由追问并沉淀到当前录音的问答记录中
+    pub fn recorder_ask_question(
+        &self,
+        core: &Arc<ServiceCore>,
+        id: &str,
+        question: &str,
+    ) -> Result<recorder::RecordingDoc, String> {
+        let mut doc = self
+            .recorder_store
+            .load_doc(id)
+            .ok_or_else(|| "未找到该录音记录".to_string())?;
+        let prefs = core.snapshot_prefs();
+        let cfg = self.build_llm_config(&prefs);
+        if cfg.api_key.trim().is_empty() && !is_local_http_endpoint(&cfg.base_url) {
+            return Err("请先在「AI → 文字 AI」配置模型 API Key".into());
+        }
+        let transcript = recorder::render_transcript_plain(&doc);
+        let answer = llm::answer_recording_question(&cfg, &transcript, question)?;
+        doc.qa_history.push(recorder::RecorderQaTurn {
+            question: question.trim().to_string(),
+            answer,
+            ts_ms: recorder::now_epoch_ms(),
+        });
+        self.recorder_store.save_doc(&doc)?;
+        Ok(doc)
+    }
+
+    /// 导出单条录音为精美单页 HTML 纪要报告 / Markdown / 纯文本，直接写入用户桌面并返回路径
+    pub fn recorder_export_file(&self, id: &str, format: &str) -> Result<(String, String), String> {
+        let doc = self
+            .recorder_store
+            .load_doc(id)
+            .ok_or_else(|| "未找到该录音记录".to_string())?;
+        let (ext, content) = match format.trim() {
+            "html" => ("html", recorder::render_recording_html(&doc)),
+            "txt" => ("txt", recorder::render_transcript_plain(&doc)),
+            _ => ("md", recorder::render_recording_markdown(&doc)),
+        };
+        let safe_name: String = doc
+            .meta
+            .title
+            .chars()
+            .map(|c| match c {
+                '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+                _ => c,
+            })
+            .take(40)
+            .collect();
+        let base_dir = std::env::var_os("USERPROFILE")
+            .map(|p| PathBuf::from(p).join("Desktop"))
+            .filter(|p| p.exists())
+            .unwrap_or_else(|| self.recorder_store.root_dir().to_path_buf());
+        let file_path = base_dir.join(format!(
+            "{}-{}.{ext}",
+            if safe_name.is_empty() { "桐家录音纪要" } else { &safe_name },
+            &doc.meta.id.chars().rev().take(6).collect::<String>()
+        ));
+        std::fs::write(&file_path, &content).map_err(|e| format!("导出文件失败：{e}"))?;
+        Ok((file_path.to_string_lossy().to_string(), content))
     }
 }
 

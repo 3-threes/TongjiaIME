@@ -889,7 +889,7 @@
       voice_cloud_audio_ms: 0, voice_cloud_avg_ms: 0
     };
 
-    const sub = state.aiSubTab === 'voice' ? 'voice' : 'text';
+    const sub = state.aiSubTab === 'voice' ? 'voice' : (state.aiSubTab === 'recorder' ? 'recorder' : 'text');
     const voiceEngine = (p.voice_engine === 'cloud' || p.voice_engine === 'auto') ? p.voice_engine : 'local';
     const isCloud = voiceEngine === 'cloud';
     const isAuto = voiceEngine === 'auto';
@@ -967,7 +967,9 @@
         <div class="segmented" data-seg-id="ai-subtab" role="tablist" aria-label="AI 类型">
           <button type="button" class="seg-btn ${sub === 'text' ? 'active' : ''}" role="tab" aria-selected="${sub === 'text' ? 'true' : 'false'}" data-ai-subtab="text">文字 AI</button>
           <button type="button" class="seg-btn ${sub === 'voice' ? 'active' : ''}" role="tab" aria-selected="${sub === 'voice' ? 'true' : 'false'}" data-ai-subtab="voice">语音 AI</button>
+          <button type="button" class="seg-btn ${sub === 'recorder' ? 'active' : ''}" role="tab" aria-selected="${sub === 'recorder' ? 'true' : 'false'}" data-ai-subtab="recorder">录音笔</button>
         </div>
+        ${sub === 'recorder' ? '' : `
         <div class="ai-top-bar-right">
           <div class="ai-range-tabs" role="radiogroup" aria-label="用量统计范围">
             <button type="button" class="ai-range-tab ${range === 'today' ? 'active' : ''}" data-ai-range="today">今日</button>
@@ -977,6 +979,7 @@
           <span class="ai-top-sep" aria-hidden="true"></span>
           <button type="button" class="ai-reset-btn" id="btnResetAiUsage" ${hasUsageAny ? '' : 'disabled'}>清空</button>
         </div>
+        `}
       </div>
     `;
 
@@ -1385,7 +1388,7 @@
 
     return `
       ${topBar}
-      ${sub === 'voice' ? voicePane : textPane}
+      ${sub === 'recorder' ? renderRecorderPane() : (sub === 'voice' ? voicePane : textPane)}
     `;
   }
 
