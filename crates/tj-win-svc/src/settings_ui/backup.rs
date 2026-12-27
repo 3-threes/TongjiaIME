@@ -562,7 +562,7 @@ mod tests {
         core.userdb = Arc::new(RwLock::new(
             tj_userdb::UserDb::open(config.join("userdb.json")).unwrap(),
         ));
-        core.prefs.write().unwrap().voice_cloud_base_url =
+        Arc::make_mut(&mut *core.prefs.write().unwrap()).voice_cloud_base_url =
             "https://private.invalid/api?token=example-secret".into();
         core.app_modes
             .lock()

@@ -44,6 +44,55 @@ fn emit_build_version() {
 #[path = "../windows_version.rs"]
 mod windows_version;
 
+/// 轻量安全精简 CSS：移除块注释与每行首尾空白，保留所有选择器、字符串与 calc() 运算符空格。
+fn minify_css_safely(css: &str) -> String {
+    let mut no_comments = String::with_capacity(css.len());
+    let bytes = css.as_bytes();
+    let mut i = 0;
+    let mut in_quote: Option<u8> = None;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = in_quote {
+            no_comments.push(b as char);
+            if b == b'\\' && i + 1 < bytes.len() {
+                i += 1;
+                no_comments.push(bytes[i] as char);
+            } else if b == q {
+                in_quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'"' || b == b'\'' {
+            in_quote = Some(b);
+            no_comments.push(b as char);
+            i += 1;
+            continue;
+        }
+        if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(bytes.len());
+            continue;
+        }
+        // 安全按 UTF-8 字符推进
+        let ch = css[i..].chars().next().unwrap();
+        no_comments.push(ch);
+        i += ch.len_utf8();
+    }
+    let mut out = String::with_capacity(no_comments.len());
+    for line in no_comments.lines() {
+        let trimmed = line.trim();
+        if !trimmed.is_empty() {
+            out.push_str(trimmed);
+            out.push('\n');
+        }
+    }
+    out
+}
+
 fn assemble_settings_ui(manifest_dir: &Path, out_dir: &Path) {
     let ui_dir = manifest_dir.join("ui");
     let template_path = ui_dir.join("template.html");
@@ -75,7 +124,7 @@ fn assemble_settings_ui(manifest_dir: &Path, out_dir: &Path) {
 
     let template = std::fs::read_to_string(&template_path)
         .unwrap_or_else(|e| panic!("failed to read {}: {e}", template_path.display()));
-    let styles = read_sorted_dir("styles", "css");
+    let styles = minify_css_safely(&read_sorted_dir("styles", "css"));
     let scripts = read_sorted_dir("scripts", "js");
     let html = template
         .replacen("/* __INLINE_STYLES__ */\n", &styles, 1)

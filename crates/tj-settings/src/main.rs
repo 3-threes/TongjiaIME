@@ -13,7 +13,7 @@ use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 use std::rc::Rc;
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use tj_ipc::{IpcRequest, PipeClient, PIPE_NAME};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2, ICoreWebView2Controller,
@@ -76,7 +76,8 @@ const WM_PANEL_DEFERRED_CMD: u32 = WM_APP + 4;
 const WM_PANEL_DEFERRED_HIDE: u32 = WM_APP + 5;
 const TIMER_SHOW_FALLBACK: usize = 1;
 const TIMER_IDLE_EXIT: usize = 2;
-const PANEL_IDLE_EXIT_MS: u32 = 300_000; // 5 分钟未使用自动退出释放 WebView2 内存
+const PANEL_IDLE_EXIT_MS: u32 = 300_000; // 输入板 5 分钟未使用自动退出释放 WebView2 内存
+const SETTINGS_IDLE_EXIT_MS: u32 = 180_000; // 设置页关闭后 3 分钟内热复用瞬开，超时自动退出释放内存
 const IDI_TONGJIA_APP: u16 = 100;
 const DWMWCP_ROUND: u32 = 2;
 const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
@@ -402,6 +403,72 @@ unsafe fn hide_panel_window(hwnd: HWND) {
     SetTimer(hwnd, TIMER_IDLE_EXIT, PANEL_IDLE_EXIT_MS, None);
 }
 
+unsafe fn show_settings_window(hwnd: HWND, tab: Option<&str>, notify_js: bool) {
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut HostState;
+    if ptr.is_null() {
+        return;
+    }
+    let st = &mut *ptr;
+    KillTimer(hwnd, TIMER_SHOW_FALLBACK);
+    KillTimer(hwnd, TIMER_IDLE_EXIT);
+
+    let was_hidden = !st.visible;
+    if was_hidden {
+        let _ = taskbar::attach(WinHwnd(hwnd));
+    }
+    if let Some(ctrl) = st.controller.borrow().as_ref() {
+        let mut rc: RECT = std::mem::zeroed();
+        GetClientRect(hwnd, &mut rc);
+        let _ = ctrl.SetBounds(WinRect {
+            left: rc.left,
+            top: rc.top,
+            right: rc.right,
+            bottom: rc.bottom,
+        });
+        let _ = ctrl.SetIsVisible(true);
+    }
+    st.visible = true;
+    st.shown_at = std::time::Instant::now();
+    if was_hidden {
+        ShowWindow(hwnd, SW_SHOW);
+    } else {
+        ShowWindow(hwnd, SW_RESTORE);
+    }
+    SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+    SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+    SetForegroundWindow(hwnd);
+    if let Some(ctrl) = st.controller.borrow().as_ref() {
+        let _ = ctrl.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+    }
+
+    if notify_js {
+        if let Some(wv) = st.webview.borrow().as_ref() {
+            let payload = serde_json::json!({ "tab": tab });
+            let script =
+                format!("window.__tjSettingsActivate && window.__tjSettingsActivate({payload});");
+            let h = HSTRING::from(script);
+            let _ = wv.ExecuteScript(WinPcwstr(h.as_ptr()), None);
+        }
+    }
+}
+
+unsafe fn hide_settings_window(hwnd: HWND) {
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut HostState;
+    if ptr.is_null() {
+        return;
+    }
+    let st = &mut *ptr;
+    KillTimer(hwnd, TIMER_SHOW_FALLBACK);
+    st.visible = false;
+    ShowWindow(hwnd, SW_HIDE);
+    taskbar::detach(WinHwnd(hwnd));
+    if let Some(ctrl) = st.controller.borrow().as_ref() {
+        let _ = ctrl.SetIsVisible(false);
+    }
+    // 关闭设置后热驻留 3 分钟（隐藏态暂停渲染、无任务栏图标），期间重开 ~15ms 瞬开；超时自动退出释放全部内存
+    SetTimer(hwnd, TIMER_IDLE_EXIT, SETTINGS_IDLE_EXIT_MS, None);
+}
+
 unsafe fn forward_panel_command(existing: HWND, cmd: &PanelCommand) -> bool {
     let Ok(bytes) = serde_json::to_vec(cmd) else {
         return false;
@@ -435,6 +502,27 @@ struct BridgeRequest {
 
 mod taskbar;
 mod updates;
+
+struct SendPipe(PipeClient);
+// Win32 Named Pipe / Event 句柄由 Mutex 严格独占借出，无并发共享读写，跨线程传递安全。
+unsafe impl Send for SendPipe {}
+
+fn rpc_pipe_pool() -> &'static Mutex<Vec<SendPipe>> {
+    static POOL: OnceLock<Mutex<Vec<SendPipe>>> = OnceLock::new();
+    POOL.get_or_init(|| Mutex::new(Vec::with_capacity(2)))
+}
+
+fn borrow_pooled_pipe() -> Option<PipeClient> {
+    rpc_pipe_pool().lock().ok()?.pop().map(|sp| sp.0)
+}
+
+fn return_pooled_pipe(client: PipeClient) {
+    if let Ok(mut pool) = rpc_pipe_pool().lock() {
+        if pool.len() < 2 {
+            pool.push(SendPipe(client));
+        }
+    }
+}
 
 fn call_svc_rpc(action: &str, payload: &str) -> String {
     if action == "check_for_updates" {
@@ -471,9 +559,26 @@ fn call_svc_rpc(action: &str, payload: &str) -> String {
     let send = |client: &mut PipeClient| {
         if backup_job { client.call_with_timeout(&req, 120_000) } else { client.call(&req) }
     };
+
+    // 常规短操作优先复用已建立的长连接管道，省去每次 8ms 管道握手开销
+    if !backup_job {
+        if let Some(mut pooled) = borrow_pooled_pipe() {
+            if let Ok(resp) = send(&mut pooled) {
+                if let Some(json) = resp.rpc_json {
+                    return_pooled_pipe(pooled);
+                    return json;
+                }
+            }
+            // 旧长连接失效（如后台服务刚重启）直接丢弃，下面自动新建连接重试
+        }
+    }
+
     if let Ok(mut client) = PipeClient::connect(PIPE_NAME, 600) {
         if let Ok(resp) = send(&mut client) {
             if let Some(json) = resp.rpc_json {
+                if !backup_job {
+                    return_pooled_pipe(client);
+                }
                 return json;
             }
         }
@@ -493,6 +598,9 @@ fn call_svc_rpc(action: &str, payload: &str) -> String {
                 if let Ok(mut client) = PipeClient::connect(PIPE_NAME, 1200) {
                     if let Ok(resp) = send(&mut client) {
                         if let Some(json) = resp.rpc_json {
+                            if !backup_job {
+                                return_pooled_pipe(client);
+                            }
                             return json;
                         }
                     }
@@ -634,17 +742,31 @@ unsafe fn handle_bridge_message(hwnd: HWND, webview: &ICoreWebView2, raw: &str) 
                 ShowWindow(hwnd, SW_MINIMIZE);
             }
             "close" => {
+                let force = req
+                    .payload
+                    .get("force")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
                 let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut HostState;
-                if !ptr.is_null() && (*ptr).is_panel {
+                if force {
+                    DestroyWindow(hwnd);
+                } else if !ptr.is_null() && (*ptr).is_panel {
                     hide_panel_window(hwnd);
                 } else {
-                    DestroyWindow(hwnd);
+                    hide_settings_window(hwnd);
                 }
+            }
+            "quit" => {
+                DestroyWindow(hwnd);
             }
             "ready" => {
                 let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut HostState;
-                if !ptr.is_null() && (*ptr).is_panel && !(*ptr).visible {
-                    show_panel_window(hwnd, None, None, None, None, false);
+                if !ptr.is_null() && !(*ptr).visible {
+                    if (*ptr).is_panel {
+                        show_panel_window(hwnd, None, None, None, None, false);
+                    } else {
+                        show_settings_window(hwnd, None, false);
+                    }
                 }
             }
             "keep_open" => {
@@ -815,7 +937,7 @@ unsafe extern "system" fn wnd_proc(
             0
         }
         WM_COPYDATA => {
-            if !ptr.is_null() && (*ptr).is_panel && lparam != 0 {
+            if !ptr.is_null() && lparam != 0 {
                 let cds = &*(lparam as *const COPYDATASTRUCT);
                 if cds.dwData == PANEL_COPYDATA_MAGIC
                     && !cds.lpData.is_null()
@@ -836,39 +958,51 @@ unsafe extern "system" fn wnd_proc(
             0
         }
         WM_PANEL_DEFERRED_CMD => {
-            if !ptr.is_null() && (*ptr).is_panel {
+            if !ptr.is_null() {
                 let cmd_opt = (*ptr).pending_panel_cmd.borrow_mut().take();
                 if let Some(cmd) = cmd_opt {
-                    if cmd.action == "hide" {
-                        hide_panel_window(hwnd);
-                    } else if cmd.action == "sync" {
-                        if let Some(wv) = (*ptr).webview.borrow().as_ref() {
-                            let h = HSTRING::from(
-                                "window.__tjPanelSyncPrefs && window.__tjPanelSyncPrefs();",
+                    if (*ptr).is_panel {
+                        if cmd.action == "hide" {
+                            hide_panel_window(hwnd);
+                        } else if cmd.action == "sync" {
+                            if let Some(wv) = (*ptr).webview.borrow().as_ref() {
+                                let h = HSTRING::from(
+                                    "window.__tjPanelSyncPrefs && window.__tjPanelSyncPrefs();",
+                                );
+                                let _ = wv.ExecuteScript(WinPcwstr(h.as_ptr()), None);
+                            }
+                        } else if cmd.action == "show" {
+                            show_panel_window(
+                                hwnd,
+                                cmd.x,
+                                cmd.y,
+                                cmd.tab.as_deref(),
+                                cmd.target_hwnd,
+                                true,
                             );
-                            let _ = wv.ExecuteScript(WinPcwstr(h.as_ptr()), None);
                         }
                     } else if cmd.action == "show" {
-                        show_panel_window(
-                            hwnd,
-                            cmd.x,
-                            cmd.y,
-                            cmd.tab.as_deref(),
-                            cmd.target_hwnd,
-                            true,
-                        );
+                        show_settings_window(hwnd, cmd.tab.as_deref(), true);
+                    } else if cmd.action == "hide" {
+                        hide_settings_window(hwnd);
+                    } else if cmd.action == "quit" {
+                        DestroyWindow(hwnd);
                     }
                 }
             }
             0
         }
         WM_TIMER => {
-            if !ptr.is_null() && (*ptr).is_panel {
+            if !ptr.is_null() {
                 let st = &*ptr;
                 if wparam == TIMER_SHOW_FALLBACK {
                     KillTimer(hwnd, TIMER_SHOW_FALLBACK);
                     if !st.visible {
-                        show_panel_window(hwnd, None, None, None, None, false);
+                        if st.is_panel {
+                            show_panel_window(hwnd, None, None, None, None, false);
+                        } else {
+                            show_settings_window(hwnd, None, false);
+                        }
                     }
                 } else if wparam == TIMER_IDLE_EXIT {
                     KillTimer(hwnd, TIMER_IDLE_EXIT);
@@ -952,7 +1086,7 @@ unsafe extern "system" fn wnd_proc(
             if !ptr.is_null() && (*ptr).is_panel {
                 hide_panel_window(hwnd);
             } else {
-                DestroyWindow(hwnd);
+                hide_settings_window(hwnd);
             }
             0
         }
@@ -1050,13 +1184,35 @@ fn run() -> Result<(), String> {
                 let _ = forward_panel_command(existing, &cmd);
                 return Ok(());
             } else {
-                ShowWindow(existing, SW_RESTORE);
-                SetWindowPos(existing, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
-                SetWindowPos(existing, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
-                SetForegroundWindow(existing);
+                // 已有设置窗口（含 3 分钟热驻留隐藏实例）：直接 WM_COPYDATA 瞬时唤醒并切到目标 Tab
+                let cmd = PanelCommand {
+                    action: "show".to_string(),
+                    tab: init_tab.clone(),
+                    x: None,
+                    y: None,
+                    target_hwnd: None,
+                };
+                if !forward_panel_command(existing, &cmd) {
+                    ShowWindow(existing, SW_RESTORE);
+                    SetWindowPos(existing, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+                    SetWindowPos(existing, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+                    SetForegroundWindow(existing);
+                }
                 return Ok(());
             }
         }
+
+        // 设置页冷启动优化：在初始化 COM / WebView2 的空窗期并行预取 get_state，消除前端首屏 RPC 串行等待
+        let preload_rx: Option<mpsc::Receiver<String>> = if !is_panel {
+            let (tx, rx) = mpsc::channel();
+            std::thread::spawn(move || {
+                let json = call_svc_rpc("get_state", "{}");
+                let _ = tx.send(json);
+            });
+            Some(rx)
+        } else {
+            None
+        };
 
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
 
@@ -1178,18 +1334,11 @@ fn run() -> Result<(), String> {
             is_clipboard,
             pinned_stay_open: false,
             backdrop_solid: !is_panel,
-            visible: !is_panel,
+            visible: false,
             shown_at: std::time::Instant::now(),
             keep_open_until: None,
         }));
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, host_state as isize);
-
-        if !is_panel {
-            // 在首次显示前绑定设置窗口。Alt+V / Alt+W 仍是无任务栏按钮的工具窗。
-            let _ = taskbar::attach(WinHwnd(hwnd));
-            ShowWindow(hwnd, SW_SHOW);
-            SetForegroundWindow(hwnd);
-        }
 
         // 创建 WebView2 环境（设置页、综合输入板与独立剪贴板各自隔离在独立目录，杜绝进程抢锁）
         let data_dir_h = HSTRING::from(
@@ -1242,15 +1391,41 @@ fn run() -> Result<(), String> {
                 .map_err(|e| format!("WebView2 控件创建失败：{e:?}"))?
         };
 
+        // 取回与 WebView2 初始化并行预取的 get_state，顺便提前校准首帧底色（深色偏好零白闪）
+        let preload_state_json: Option<String> = preload_rx.and_then(|rx| {
+            rx.recv_timeout(std::time::Duration::from_millis(60)).ok()
+        });
+        let effective_light = if !is_panel {
+            preload_state_json
+                .as_deref()
+                .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
+                .and_then(|v| {
+                    let mode = v.get("data")?.get("prefs")?.get("theme_mode")?.as_str()?;
+                    let sys = v.get("data")?.get("system_light")?.as_bool().unwrap_or(light);
+                    Some(match mode {
+                        "light" => true,
+                        "dark" => false,
+                        _ => sys,
+                    })
+                })
+                .unwrap_or(light)
+        } else {
+            light
+        };
+        if !is_panel && effective_light != light {
+            (*host_state).light = effective_light;
+            apply_window_backdrop(hwnd, effective_light, false, true, false);
+        }
+
         // 输入板 WebView2 使用全透明背景（A=0），与底层 Win11 原生 Acrylic 实时毛玻璃硬件合成；
         // 设置窗口保持与画布同色实底，消除冷启动闪屏
         if let Ok(ctrl2) = controller.cast::<ICoreWebView2Controller2>() {
             let bg = if is_panel {
                 COREWEBVIEW2_COLOR { A: 0, R: 0, G: 0, B: 0 }
-            } else if light {
-                COREWEBVIEW2_COLOR { A: 255, R: 247, G: 248, B: 250 }
+            } else if effective_light {
+                COREWEBVIEW2_COLOR { A: 255, R: 246, G: 247, B: 251 }
             } else {
-                COREWEBVIEW2_COLOR { A: 255, R: 25, G: 26, B: 33 }
+                COREWEBVIEW2_COLOR { A: 255, R: 23, G: 24, B: 32 }
             };
             let _ = ctrl2.SetDefaultBackgroundColor(bg);
         }
@@ -1319,24 +1494,34 @@ fn run() -> Result<(), String> {
                 ),
                 1,
             )
-        } else if let Some(tab) = init_tab {
-            UI_HTML.replacen(
-                "<head>",
-                &format!("<head><script>window.__TJ_INIT_TAB=\"{tab}\";</script>"),
-                1,
-            )
         } else {
-            UI_HTML.to_string()
+            let mut boot = String::new();
+            if let Some(tab) = init_tab {
+                boot.push_str(&format!("window.__TJ_INIT_TAB=\"{tab}\";"));
+            }
+            if let Some(ref raw_json) = preload_state_json {
+                // 防止用户自定义短语含 `</script>` 截断内联脚本
+                let safe_json = raw_json.replace("</", "<\\/");
+                boot.push_str(&format!("window.__TJ_PRELOAD_STATE={safe_json};"));
+            }
+            if boot.is_empty() {
+                UI_HTML.to_string()
+            } else {
+                UI_HTML.replacen("<head>", &format!("<head><script>{boot}</script>"), 1)
+            }
         };
         let html_h = HSTRING::from(html_owned);
         let _ = webview.NavigateToString(WinPcwstr(html_h.as_ptr()));
 
         *webview_cell.borrow_mut() = Some(webview);
         *controller_cell.borrow_mut() = Some(controller);
-        if is_panel {
-            // 等待前端首屏渲染完成后再显示（杜绝白/灰空框闪烁），380ms 兜底确保必显
-            SetTimer(hwnd, TIMER_SHOW_FALLBACK, 380, None);
-        }
+        // 等待前端首屏渲染完成后通过 ready 秒显（零白/灰空框闪烁），兜底定时器确保必显
+        SetTimer(
+            hwnd,
+            TIMER_SHOW_FALLBACK,
+            if is_panel { 380 } else { 420 },
+            None,
+        );
 
         let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {

@@ -72,37 +72,98 @@
     }
   }
 
-  async function init() {
-    const res = await rpc('get_state');
-    if (res.ok && res.data) {
-      state.data = res.data;
+  function ensureLazyVoiceAiData(tab) {
+    if (!state._lazyVoiceCat && (tab === 'voice' || tab === 'ai' || !tab)) {
+      state._lazyVoiceCat = true;
       rpc('voice_model_catalog').then(catRes => {
         if (catRes && catRes.ok && catRes.data) {
           state.voiceCatalog = catRes.data;
-          if (state.activeModal === 'voice_models') renderSheetModal();
+          if (state.activeModal === 'voice_models' || state.tab === 'voice') {
+            render();
+          }
         }
-      }).catch(() => {});
+      }).catch(() => { state._lazyVoiceCat = false; });
+    }
+    if (!state._lazyTranslate && (tab === 'ai' || !tab)) {
+      state._lazyTranslate = true;
       rpc('translate_model_status').then(trRes => {
         if (trRes && trRes.ok && trRes.data) {
           state.translateModel = trRes.data;
           if (state.tab === 'ai') render();
         }
-      }).catch(() => {});
+      }).catch(() => { state._lazyTranslate = false; });
+    }
+    if (!state._lazyAiStyles && (tab === 'ai' || !tab)) {
+      state._lazyAiStyles = true;
       rpc('ai_styles_list').then(stRes => {
         if (stRes && stRes.ok && stRes.data && Array.isArray(stRes.data.items)) {
           state.aiStyles = stRes.data.items;
           if (state.tab === 'ai') render();
         }
-      }).catch(() => {});
-      if (isWubiScheme(state.data.prefs.shuangpin)) {
-        state.lastWubi = state.data.prefs.shuangpin;
-      } else if (isCangjieScheme(state.data.prefs.shuangpin)) {
-        state.lastCangjie = state.data.prefs.shuangpin;
-      } else if (state.data.prefs.shuangpin !== 'full') {
-        state.lastShuangpin = state.data.prefs.shuangpin;
+      }).catch(() => { state._lazyAiStyles = false; });
+    }
+  }
+
+  function syncSchemeMemoryFromPrefs(prefs) {
+    if (!prefs) return;
+    if (isWubiScheme(prefs.shuangpin)) {
+      state.lastWubi = prefs.shuangpin;
+    } else if (isCangjieScheme(prefs.shuangpin)) {
+      state.lastCangjie = prefs.shuangpin;
+    } else if (prefs.shuangpin !== 'full') {
+      state.lastShuangpin = prefs.shuangpin;
+    }
+  }
+
+  function applyLoadedState(data) {
+    state.data = data;
+    syncSchemeMemoryFromPrefs(data.prefs);
+    applyThemeTokens();
+    render();
+  }
+
+  // 热驻留窗口被再次唤起时瞬时切页并后台静默同步最新服务状态
+  window.__tjSettingsActivate = async (opts = {}) => {
+    const targetTab = opts && typeof opts.tab === 'string' ? opts.tab : '';
+    if (targetTab && NAV_ITEMS.some(n => n.id === targetTab)) {
+      state.tab = targetTab;
+      state.activeModal = null;
+      state.dropdownOpen = null;
+      if (state.search) {
+        state.search = '';
+        const si = $('#searchInput');
+        if (si) si.value = '';
+        const sc = $('#searchClear');
+        if (sc) sc.classList.remove('show');
       }
-      applyThemeTokens();
-      render();
+      const sb = $('#scrollBody');
+      if (sb) sb.scrollTop = 0;
+      if (state.data) render();
+    }
+    if (state.tab === 'voice' || state.tab === 'ai') {
+      ensureLazyVoiceAiData(state.tab);
+    }
+    const res = await rpc('get_state').catch(() => null);
+    if (res && res.ok && res.data) {
+      applyLoadedState(res.data);
+    }
+  };
+
+  async function init() {
+    const pre = window.__TJ_PRELOAD_STATE;
+    if (pre !== undefined) {
+      try { delete window.__TJ_PRELOAD_STATE; } catch {}
+    }
+    const res = (pre && pre.ok && pre.data) ? pre : await rpc('get_state');
+    if (res && res.ok && res.data) {
+      applyLoadedState(res.data);
+      // 等待浏览器完成首帧排版绘制后通知宿主立即呈现窗口（零白屏闪烁）
+      requestAnimationFrame(() => postWindowCmd('ready'));
+      if (state.tab === 'voice' || state.tab === 'ai') {
+        ensureLazyVoiceAiData(state.tab);
+      } else {
+        setTimeout(() => ensureLazyVoiceAiData(''), 260);
+      }
       if (isHost && state.data.prefs && state.data.prefs.onboarding_completed === false) {
         state.onboardingStep = 0;
         state.activeModal = 'onboarding';
@@ -115,10 +176,11 @@
       $('#pageContent').innerHTML = `
         <div class="card">
           <div class="empty-state" style="padding:48px 20px;">
-            ${escapeHtml(res.error || '无法连接到桐家输入法后台服务')}
+            ${escapeHtml((res && res.error) || '无法连接到桐家输入法后台服务')}
           </div>
         </div>
       `;
+      requestAnimationFrame(() => postWindowCmd('ready'));
     }
   }
 

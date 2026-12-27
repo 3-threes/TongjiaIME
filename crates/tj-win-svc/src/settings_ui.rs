@@ -32,6 +32,7 @@ const WM_PANEL_FORCE_QUIT: u32 = WM_APP + 2;
 const WM_PANEL_REFOCUS: u32 = WM_APP + 3;
 static LAST_PANEL_SPAWN_MS: AtomicU64 = AtomicU64::new(0);
 static LAST_CLIPBOARD_SPAWN_MS: AtomicU64 = AtomicU64::new(0);
+static LAST_SETTINGS_SPAWN_MS: AtomicU64 = AtomicU64::new(0);
 
 fn now_epoch_ms() -> u64 {
     std::time::SystemTime::now()
@@ -239,48 +240,60 @@ pub fn shutdown_input_panel() {
     }
 }
 
+/// 主服务退出时优雅通知热驻留或已打开的设置进程退出，不留孤儿进程
+pub fn shutdown_settings_window() {
+    unsafe {
+        let cls = to_wide(SETTINGS_WND_CLASS);
+        let existing = FindWindowW(cls.as_ptr(), std::ptr::null());
+        if !existing.is_null() {
+            PostMessageW(existing, WM_PANEL_FORCE_QUIT, 0, 0);
+        }
+    }
+}
+
 /// 打开或唤醒单例独立设置进程 `tj-settings.exe`
 pub fn open_settings_window(core: Arc<ServiceCore>) {
     open_settings_window_tab(core, None);
 }
 
 /// 打开或唤醒独立设置进程并定位到指定标签页
+/// - 若存在已打开或 3 分钟热驻留隐藏实例，通过 WM_COPYDATA 瞬时唤醒（~15ms）并切换到目标 Tab
+/// - 否则按需拉起独立进程，并加 700ms 防抖防止双击重复拉起多个 WebView2 实例
 pub fn open_settings_window_tab(_core: Arc<ServiceCore>, tab: Option<&str>) {
     unsafe {
         let cls = to_wide(SETTINGS_WND_CLASS);
         let existing = FindWindowW(cls.as_ptr(), std::ptr::null());
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
         if !existing.is_null() {
-            let _ = AllowSetForegroundWindow(ASFW_ANY);
+            let cmd = serde_json::json!({
+                "action": "show",
+                "tab": tab,
+            })
+            .to_string();
+            if send_panel_copydata(existing, &cmd) {
+                return;
+            }
             ShowWindow(existing, SW_RESTORE);
             SetWindowPos(existing, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
             SetWindowPos(existing, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
             SetForegroundWindow(existing);
             return;
         }
-        let _ = AllowSetForegroundWindow(ASFW_ANY);
     }
 
-    let exe_dir = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
-        .unwrap_or_else(|| PathBuf::from("."));
+    let now = now_epoch_ms();
+    let prev = LAST_SETTINGS_SPAWN_MS.load(Ordering::Relaxed);
+    if now.saturating_sub(prev) < 700 {
+        return;
+    }
+    LAST_SETTINGS_SPAWN_MS.store(now, Ordering::Relaxed);
 
-    let candidates = [
-        exe_dir.join("tj-settings.exe"),
-        exe_dir.join("..").join("release").join("tj-settings.exe"),
-        exe_dir.join("..").join("dist").join("tj-settings.exe"),
-        exe_dir.join("..").join("..").join("dist").join("tj-settings.exe"),
-    ];
-
-    for p in candidates {
-        if p.exists() {
-            let mut cmd = std::process::Command::new(&p);
-            if let Some(t) = tab {
-                cmd.arg("--tab").arg(t);
-            }
-            let _ = cmd.spawn();
-            return;
+    if let Some(exe) = locate_settings_exe() {
+        let mut cmd = std::process::Command::new(&exe);
+        if let Some(t) = tab {
+            cmd.arg("--tab").arg(t);
         }
+        let _ = cmd.spawn();
     }
 }
 
@@ -1114,7 +1127,7 @@ fn write_snippets_list(core: &ServiceCore, items: Vec<String>) -> Result<Vec<Str
         let _ = std::fs::create_dir_all(parent);
     }
     crate::backup_file::write_atomic(&core.snippets_path, content.as_bytes()).map_err(|e| format!("写入常用语失败：{e}"))?;
-    Ok(core.reload_snippets())
+    Ok(core.reload_snippets_force())
 }
 
 fn write_custom_phrases_list(

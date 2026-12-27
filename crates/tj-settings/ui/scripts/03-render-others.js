@@ -1146,7 +1146,7 @@
           title.textContent = '更新完成';
           detail.textContent = formatAppVersion(release.version);
           availableRelease = null;
-          setTimeout(() => postWindowCmd('close'), 1100);
+          setTimeout(() => postWindowCmd('close', { force: true }), 1100);
           return;
         }
         if (result?.reason === 'cancelled_download') {
@@ -1169,7 +1169,7 @@
         if (result?.reason === 'stale') {
           availableRelease = null;
           action.textContent = '关闭设置';
-          action.onclick = () => postWindowCmd('close');
+          action.onclick = () => postWindowCmd('close', { force: true });
         }
       } catch {
         title.textContent = '更新失败';

@@ -702,6 +702,11 @@ impl InputSession {
         &self.candidates
     }
 
+    /// 轻量只读访问当前未定稿原始输入串（避免热路径构造完整 SessionSnapshot）
+    pub fn raw_active_input(&self) -> &str {
+        &self.raw_input
+    }
+
     /// 让标点提交与宿主当前高亮的候选保持一致。
     pub fn set_highlighted(&mut self, index: usize) {
         self.highlighted = if index < self.candidates.len() { index } else { 0 };

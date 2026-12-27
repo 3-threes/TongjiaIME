@@ -83,6 +83,9 @@
           }
           $('#scrollBody').scrollTop = 0;
           triggerNavIconPop(btn, ev);
+          if ((nextTab === 'voice' || nextTab === 'ai') && typeof ensureLazyVoiceAiData === 'function') {
+            ensureLazyVoiceAiData(nextTab);
+          }
           render();
         };
       });

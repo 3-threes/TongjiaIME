@@ -410,7 +410,7 @@ fn expanded_item_col_span_for_font(text: &str, font_size: u8) -> usize {
 fn current_expanded_font_size() -> u8 {
     GLOBAL_CORE
         .get()
-        .map(|c| c.snapshot_prefs().candidate_font_size)
+        .map(|c| c.snapshot_prefs_arc().candidate_font_size)
         .unwrap_or(19)
 }
 
@@ -928,17 +928,27 @@ pub(crate) struct ServiceCore {
     deferred_trigger_key: AtomicU8,
     shift_toggle_mode: AtomicU8,
     page_size: AtomicUsize,
-    prefs: RwLock<UserPrefs>,
+    prefs: RwLock<Arc<UserPrefs>>,
     app_modes: Mutex<FxHashMap<String, bool>>,
     config: EngineConfig,
     clipboard_pins: Mutex<Vec<String>>,
     clipboard_history: Mutex<VecDeque<String>>,
     clipboard_meta: Mutex<ClipboardMeta>,
     snippets: Mutex<Vec<String>>,
+    /// 缓存 snippets.txt 最近一次加载时的 (mtime, len)，避免打开设置页重复读盘与重建触发词
+    snippets_file_stamp: Mutex<Option<(std::time::SystemTime, u64)>>,
     sessions: Mutex<FxHashMap<u64, SessionSlot>>,
     /// 记录每个输入会话绑定的合法客户端 PID，防止跨进程伪造 session_id 窃听或清空他人组词
     session_owners: Mutex<FxHashMap<u64, u32>>,
     display: Mutex<UiDisplayState>,
+}
+
+fn read_snippets_file_stamp(path: &Path) -> Option<(std::time::SystemTime, u64)> {
+    if path.as_os_str().is_empty() {
+        return None;
+    }
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
 }
 
 impl ServiceCore {
@@ -947,8 +957,14 @@ impl ServiceCore {
         self.page_size.load(Ordering::Relaxed).clamp(5, 9)
     }
 
+    /// 零拷贝读取当前偏好配置快照（热路径每键、每帧渲染避免克隆十余个 String 字段）
+    #[inline]
+    pub(crate) fn snapshot_prefs_arc(&self) -> Arc<UserPrefs> {
+        Arc::clone(&self.prefs.read().unwrap())
+    }
+
     pub(crate) fn snapshot_prefs(&self) -> UserPrefs {
-        let mut p = self.prefs.read().unwrap().clone();
+        let mut p = (**self.prefs.read().unwrap()).clone();
         p.traditional_mode = self.traditional_mode.load(Ordering::Relaxed);
         p.auto_space = self.auto_space.load(Ordering::Relaxed);
         p.auto_pair_punctuation = self.auto_pair_punctuation.load(Ordering::Relaxed);
@@ -1087,7 +1103,7 @@ impl ServiceCore {
         self.shift_toggle_mode
             .store(next.shift_toggle_mode.as_u8(), Ordering::Relaxed);
         self.page_size.store(next.page_size, Ordering::Relaxed);
-        *self.prefs.write().unwrap() = next.clone();
+        *self.prefs.write().unwrap() = Arc::new(next.clone());
         if let Some(vc) = VOICE_CTRL.get() {
             vc.sync_hook_from_prefs(&next);
             vc.sync_floating_bar_prefs(&next);
@@ -1131,7 +1147,7 @@ impl ServiceCore {
 
     fn persist_prefs(&self) {
         let p = self.snapshot_prefs();
-        *self.prefs.write().unwrap() = p.clone();
+        *self.prefs.write().unwrap() = Arc::new(p.clone());
         save_prefs(&self.prefs_path, &p);
     }
 
@@ -1656,8 +1672,20 @@ impl ServiceCore {
     }
 
     fn reload_snippets(&self) -> Vec<String> {
+        let cur_stamp = read_snippets_file_stamp(&self.snippets_path);
+        if let Some(stamp) = cur_stamp {
+            if *self.snippets_file_stamp.lock().unwrap() == Some(stamp) {
+                return self.snapshot_snippets();
+            }
+        }
+        self.reload_snippets_force()
+    }
+
+    pub(crate) fn reload_snippets_force(&self) -> Vec<String> {
         let items = load_or_init_snippets(&self.snippets_path);
+        let stamp = read_snippets_file_stamp(&self.snippets_path);
         *self.snippets.lock().unwrap() = items.clone();
+        *self.snippets_file_stamp.lock().unwrap() = stamp;
         self.sync_snippet_triggers(&items);
         items
     }
@@ -1671,8 +1699,11 @@ impl ServiceCore {
         map: &'a mut FxHashMap<u64, SessionSlot>,
         session_id: u64,
     ) -> &'a mut SessionSlot {
-        let p = self.snapshot_prefs();
-        let cfg = self.engine_config(&p);
+        let p = self.snapshot_prefs_arc();
+        let mut cfg = self.engine_config(&p);
+        cfg.traditional_mode = self.traditional_mode.load(Ordering::Relaxed);
+        cfg.auto_space_cjk_latin = self.auto_space.load(Ordering::Relaxed);
+        cfg.auto_pair_punctuation = self.auto_pair_punctuation.load(Ordering::Relaxed);
         let slot = map.entry(session_id).or_insert_with(|| {
             let mut session = InputSession::new_shared(
                 Arc::clone(&self.dict),
@@ -1846,31 +1877,32 @@ impl ServiceCore {
                 // 提交键始终引用已经展示的候选，不在按键前重新排序。
                 slot.input_rev = slot.input_rev.wrapping_add(1);
 
-                let snap_before = slot.session.snapshot();
+                let raw_before_len = slot.session.raw_active_input().len();
                 let is_vmode = !slot.session.config.shuangpin.is_shuangpin()
                     && !slot.session.config.shuangpin.is_shape_code()
-                    && snap_before.raw_active_input.starts_with('v')
-                    && (snap_before.raw_active_input.len() == 1
-                        || snap_before
-                            .raw_active_input
+                    && slot.session.raw_active_input().starts_with('v')
+                    && (raw_before_len == 1
+                        || slot
+                            .session
+                            .raw_active_input()
                             .as_bytes()
                             .get(1)
                             .is_some_and(|b| b.is_ascii_digit() || matches!(b, b'(' | b'-' | b'.')));
                 let psize = slot.page_size(self.page_size());
-                let cur_prefs = self.snapshot_prefs();
+                let cur_prefs = self.snapshot_prefs_arc();
                 let literal_commit = slot.view.commits_literal_text();
-                let raw_is_en_or_format = snap_before.raw_active_input.eq_ignore_ascii_case("www")
-                    || snap_before.raw_active_input.bytes().any(|b| {
+                let raw_is_en_or_format = slot.session.raw_active_input().eq_ignore_ascii_case("www")
+                    || slot.session.raw_active_input().bytes().any(|b| {
                         b.is_ascii_uppercase()
                             || b.is_ascii_digit()
                             || matches!(b, b'@' | b'.' | b':' | b'/')
                     })
-                    || snap_before.candidates.first().is_some_and(|c| {
+                    || slot.session.candidates().first().is_some_and(|c| {
                         c.source == tj_core::CandidateSource::English
                             || (c.text.is_ascii()
                                 && c.text.bytes().any(|b| b.is_ascii_alphabetic()))
                     });
-                let has_multi_page = snap_before.candidates.len() > psize;
+                let has_multi_page = slot.session.candidates().len() > psize;
                 let allow_comma_period_page =
                     cur_prefs.page_key_comma_period && !raw_is_en_or_format && has_multi_page;
                 let is_page_next = (ch == '=' && cur_prefs.page_key_minus_eq)
@@ -2082,7 +2114,7 @@ impl ServiceCore {
                     && (ch == ';' || ch == '\'')
                     && !(ch == ';'
                         && slot.session.config.shuangpin == ShuangpinScheme::Microsoft
-                        && snap_before.raw_active_input.len() % 2 == 1)
+                        && raw_before_len % 2 == 1)
                 {
                     // 分号 `;` 快速选当前页第 2 位，引号 `'` 快速选当前页第 3 位（微软双拼韵母位放行 `;`）
                     let eff_psize = if !cur_prefs.vertical_candidates && slot.view == PopupView::Compact {
@@ -2166,7 +2198,7 @@ impl ServiceCore {
                                 slot.selected_index = (cur_block - 1) * step;
                             }
                         } else {
-                            let rows = build_expanded_rows(&snap_before.candidates);
+                            let rows = build_expanded_rows(slot.session.candidates());
                             slot.scroll_row = slot.scroll_row.saturating_sub(EXPANDED_VISIBLE_ROWS);
                             if let Some(first_row) = rows.get(slot.scroll_row) {
                                 if let Some(&(ci, _, _)) = first_row.first() {
@@ -2207,7 +2239,7 @@ impl ServiceCore {
                             let v_rows = psize.clamp(5, 9);
                             let active_col = slot.selected_index / v_rows;
                             let target_idx = active_col * v_rows + digit;
-                            if digit < v_rows && target_idx < snap_before.candidates.len() {
+                            if digit < v_rows && target_idx < slot.session.candidates().len() {
                                 let out = self.select_candidate_or_action(session_id, slot, target_idx);
                                 if slot.view == PopupView::Compact {
                                     slot.reset_selection();
@@ -2218,18 +2250,19 @@ impl ServiceCore {
                             }
                         } else {
                             // 横版展开态下 1..6 精准选中当前带序号那一行的对应候选！
-                            let rows = build_expanded_rows(&snap_before.candidates);
-                            let (active_row, _) = find_row_col_of_cand(&rows, slot.selected_index);
-                            if let Some(row_items) = rows.get(active_row) {
-                                if let Some(&(target_idx, _, _)) = row_items.get(digit) {
-                                    let out = self.select_candidate_or_action(session_id, slot, target_idx);
-                                    if slot.view == PopupView::Compact {
-                                        slot.reset_selection();
-                                    }
-                                    out
-                                } else {
-                                    KeyOutcome::Consumed
+                            let picked_idx = {
+                                let rows = build_expanded_rows(slot.session.candidates());
+                                let (active_row, _) = find_row_col_of_cand(&rows, slot.selected_index);
+                                rows.get(active_row)
+                                    .and_then(|row_items| row_items.get(digit))
+                                    .map(|&(target_idx, _, _)| target_idx)
+                            };
+                            if let Some(target_idx) = picked_idx {
+                                let out = self.select_candidate_or_action(session_id, slot, target_idx);
+                                if slot.view == PopupView::Compact {
+                                    slot.reset_selection();
                                 }
+                                out
                             } else {
                                 KeyOutcome::Consumed
                             }
@@ -2242,10 +2275,11 @@ impl ServiceCore {
                         } else {
                             psize
                         };
-                        let pick = if digit >= eff_psize && eff_psize < psize && digit < snap_before.candidates.len() {
+                        let cand_len = slot.session.candidates().len();
+                        let pick = if digit >= eff_psize && eff_psize < psize && digit < cand_len {
                             CompactDigit::Ignore
                         } else {
-                            compact_digit(slot.selected_index, psize, snap_before.candidates.len(), digit)
+                            compact_digit(slot.selected_index, psize, cand_len, digit)
                         };
                         match pick {
                             CompactDigit::Pick(target_idx) => {
@@ -2277,7 +2311,7 @@ impl ServiceCore {
                     slot.view = PopupView::Compact;
                     slot.session.set_highlighted(slot.selected_index);
                     slot.reset_selection();
-                    if snap_before.raw_active_input.is_empty() && ch.is_ascii_lowercase()
+                    if raw_before_len == 0 && ch.is_ascii_lowercase()
                         && !shift_held && slot.session.chinese_mode
                         && slot.session.config.enable_neural_rerank
                     {
@@ -2572,7 +2606,7 @@ impl ServiceCore {
                             KeyOutcome::Consumed
                         }
                         PopupView::ExpandedList if slot.session.is_composing() => {
-                            if self.snapshot_prefs().vertical_candidates {
+                            if self.snapshot_prefs_arc().vertical_candidates {
                                 // 竖版向右展开态按 ←：向左切列；已在最左列则丝滑收起回单列竖排！
                                 let v_rows = self.page_size().clamp(5, 9);
                                 if slot.selected_index >= v_rows {
@@ -2588,7 +2622,7 @@ impl ServiceCore {
                             KeyOutcome::Consumed
                         }
                         PopupView::Compact if slot.session.is_composing() => {
-                            if self.snapshot_prefs().vertical_candidates {
+                            if self.snapshot_prefs_arc().vertical_candidates {
                                 // 竖向模式按 ←：向前翻一页
                                 let psize = slot.page_size(self.page_size());
                                 let cur_page = slot.selected_index / psize;
@@ -2620,7 +2654,7 @@ impl ServiceCore {
                         }
                         PopupView::ExpandedList if slot.session.is_composing() => {
                             slot.maybe_load_more_for_scroll();
-                            if self.snapshot_prefs().vertical_candidates {
+                            if self.snapshot_prefs_arc().vertical_candidates {
                                 // 竖版向右展开态按 →：向右切到下一列同行（到底自动续拉）
                                 let v_rows = self.page_size().clamp(5, 9);
                                 let total = slot.session.candidates().len();
@@ -2640,7 +2674,7 @@ impl ServiceCore {
                         PopupView::Compact if slot.session.is_composing() => {
                             let psize = slot.page_size(self.page_size());
                             slot.maybe_load_more_for_compact(psize);
-                            if self.snapshot_prefs().vertical_candidates {
+                            if self.snapshot_prefs_arc().vertical_candidates {
                                 // 竖向模式按 →：向右平滑展开 4 列竖排（与横版按 ↓ 向下展开完全镜像对称！）
                                 let _ = slot.enter_expanded_list();
                             } else if slot.selected_index + 1 < slot.session.candidates().len() {
@@ -2699,7 +2733,7 @@ impl ServiceCore {
                         PopupView::ExpandedList => {
                             if !slot.session.is_composing() {
                                 KeyOutcome::PassThrough
-                            } else if self.snapshot_prefs().vertical_candidates {
+                            } else if self.snapshot_prefs_arc().vertical_candidates {
                                 // 竖版向右展开态按 ↑：列内上移
                                 if slot.selected_index > 0 {
                                     slot.selected_index -= 1;
@@ -2721,7 +2755,7 @@ impl ServiceCore {
                         PopupView::Compact => {
                             if !slot.session.is_composing() {
                                 KeyOutcome::PassThrough
-                            } else if self.snapshot_prefs().vertical_candidates {
+                            } else if self.snapshot_prefs_arc().vertical_candidates {
                                 // 竖向模式按 ↑：向上逐行选中上一个候选
                                 if slot.selected_index > 0 {
                                     slot.selected_index -= 1;
@@ -2784,7 +2818,7 @@ impl ServiceCore {
                         PopupView::ExpandedList => {
                             if !slot.session.is_composing() {
                                 KeyOutcome::PassThrough
-                            } else if self.snapshot_prefs().vertical_candidates {
+                            } else if self.snapshot_prefs_arc().vertical_candidates {
                                 // 竖版向右展开态按 ↓：列内下移（跨列/续拉自然衔接）
                                 slot.maybe_load_more_for_scroll();
                                 if slot.selected_index + 1 < slot.session.candidates().len() {
@@ -2807,7 +2841,7 @@ impl ServiceCore {
                         PopupView::Compact => {
                             if !slot.session.is_composing() {
                                 KeyOutcome::PassThrough
-                            } else if self.snapshot_prefs().vertical_candidates {
+                            } else if self.snapshot_prefs_arc().vertical_candidates {
                                 // 竖向模式按 ↓：向下逐行选中下一个候选（跨页自动衔接并动态续拉）
                                 let psize = slot.page_size(self.page_size());
                                 slot.maybe_load_more_for_compact(psize);
@@ -2905,7 +2939,7 @@ impl ServiceCore {
                             KeyOutcome::PassThrough
                         } else if slot.view == PopupView::ExpandedList {
                             slot.maybe_load_more_for_scroll();
-                            if self.snapshot_prefs().vertical_candidates {
+                            if self.snapshot_prefs_arc().vertical_candidates {
                                 let step = self.page_size().clamp(5, 9) * VERT_EXPAND_COLS;
                                 let total = slot.session.candidates().len();
                                 let next_start = (slot.selected_index / step + 1) * step;
@@ -2977,7 +3011,7 @@ impl ServiceCore {
                         } else if !slot.session.is_composing() {
                             KeyOutcome::PassThrough
                         } else if slot.view == PopupView::ExpandedList {
-                            if self.snapshot_prefs().vertical_candidates {
+                            if self.snapshot_prefs_arc().vertical_candidates {
                                 let step = self.page_size().clamp(5, 9) * VERT_EXPAND_COLS;
                                 let cur_block = slot.selected_index / step;
                                 if cur_block > 0 {
@@ -3540,7 +3574,7 @@ impl ServiceCore {
         let target_lang = if !saved.is_empty() {
             saved
         } else {
-            translate::default_target_lang(&self.snapshot_prefs().voice_translate_target)
+            translate::default_target_lang(&self.snapshot_prefs_arc().voice_translate_target)
         };
         slot.translate.enter(target_lang);
         slot.view = PopupView::TranslateBar;
@@ -4239,7 +4273,7 @@ impl ServiceCore {
                 if delta < 0 && slot.maybe_load_more_for_scroll() {
                     need_refresh_snap = true;
                 }
-                if self.snapshot_prefs().vertical_candidates {
+                if self.snapshot_prefs_arc().vertical_candidates {
                     // 竖版向右展开态：滚轮在多列屏之间平滑前后翻页
                     let v_rows = self.page_size().clamp(5, 9);
                     let page_cap = v_rows * VERT_EXPAND_COLS;
@@ -4412,7 +4446,7 @@ impl ServiceCore {
                 HitTarget::ActionPagePrev => {
                     let psize = slot.page_size(self.page_size());
                     let step = if slot.view == PopupView::ExpandedList
-                        && self.snapshot_prefs().vertical_candidates
+                        && self.snapshot_prefs_arc().vertical_candidates
                     {
                         psize * VERT_EXPAND_COLS
                     } else {
@@ -4426,7 +4460,7 @@ impl ServiceCore {
                 HitTarget::ActionPageNext => {
                     let psize = slot.page_size(self.page_size());
                     let is_vert_exp = slot.view == PopupView::ExpandedList
-                        && self.snapshot_prefs().vertical_candidates;
+                        && self.snapshot_prefs_arc().vertical_candidates;
                     if is_vert_exp {
                         slot.maybe_load_more_for_scroll();
                     } else {
@@ -4603,7 +4637,7 @@ impl ServiceCore {
     }
 
     pub(crate) fn sync_toolbar_ui(&self) {
-        let prefs = self.snapshot_prefs();
+        let prefs = self.snapshot_prefs_arc();
         let chinese = {
             let disp = self.display.lock().unwrap();
             disp.chinese_mode
@@ -4633,7 +4667,7 @@ impl ServiceCore {
         anchor: popup_menu::MenuAnchor,
     ) {
         let traditional = self.traditional_mode.load(Ordering::Relaxed);
-        let prefs = self.snapshot_prefs();
+        let prefs = self.snapshot_prefs_arc();
         let light = resolve_light_theme(&prefs.theme_mode);
         let accent = prefs.accent_theme;
         let voice_recording = voice::hook::is_recording_flag();
@@ -4840,7 +4874,7 @@ impl ServiceCore {
         }
         p.toolbar_x = Some(x);
         p.toolbar_y = Some(y);
-        *self.prefs.write().unwrap() = p.clone();
+        *self.prefs.write().unwrap() = Arc::new(p.clone());
         save_prefs(&self.prefs_path, &p);
     }
 
@@ -5035,7 +5069,7 @@ fn build_response(snap: &SessionSnapshot, outcome: KeyOutcome) -> IpcResponse {
         GLOBAL_CORE
             .get()
             .map(|c| {
-                let p = c.snapshot_prefs();
+                let p = c.snapshot_prefs_arc();
                 (
                     c.auto_pair_punctuation.load(Ordering::Relaxed),
                     p.corner_quotes,
@@ -5183,6 +5217,7 @@ fn main() -> Result<()> {
     let init_prefs = load_prefs(&prefs_path);
     let init_app_modes = load_app_modes(&app_modes_path);
     let init_snippets = load_or_init_snippets(&snippets_path);
+    let init_snippets_stamp = read_snippets_file_stamp(&snippets_path);
     let init_clip_pins = load_clipboard_pins(&clipboard_pins_path);
     let init_clip_meta = load_clipboard_meta(&clipboard_meta_path);
     let mut init_udb = UserDb::open(&userdb_path).unwrap_or_else(|_| UserDb::in_memory());
@@ -5233,13 +5268,14 @@ fn main() -> Result<()> {
         deferred_trigger_key: AtomicU8::new(init_prefs.deferred_trigger_key.as_u8()),
         shift_toggle_mode: AtomicU8::new(init_prefs.shift_toggle_mode.as_u8()),
         page_size: AtomicUsize::new(init_prefs.page_size),
-        prefs: RwLock::new(init_prefs),
+        prefs: RwLock::new(Arc::new(init_prefs)),
         app_modes: Mutex::new(init_app_modes),
         config: EngineConfig::default(),
         clipboard_pins: Mutex::new(init_clip_pins),
         clipboard_history: Mutex::new(VecDeque::with_capacity(MAX_CLIPBOARD_HISTORY)),
         clipboard_meta: Mutex::new(init_clip_meta),
         snippets: Mutex::new(init_snippets),
+        snippets_file_stamp: Mutex::new(init_snippets_stamp),
         sessions: Mutex::new(FxHashMap::default()),
         session_owners: Mutex::new(FxHashMap::default()),
         display: Mutex::new(UiDisplayState::default()),

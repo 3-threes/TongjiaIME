@@ -199,6 +199,7 @@ pub(super) fn test_core() -> Option<Arc<ServiceCore>> {
         clipboard_history: Mutex::default(),
         clipboard_meta: Mutex::default(),
         snippets: Mutex::default(),
+        snippets_file_stamp: Mutex::default(),
         sessions: Mutex::default(),
         session_owners: Mutex::default(),
         display: Mutex::default(),
@@ -211,7 +212,8 @@ fn fuzzy_master_switch_applies_to_new_and_existing_sessions() {
     let mut sessions = core.sessions.lock().unwrap();
     for enabled in [false, true, false] {
         {
-            let mut prefs = core.prefs.write().unwrap();
+            let mut guard = core.prefs.write().unwrap();
+            let prefs = Arc::make_mut(&mut *guard);
             prefs.fuzzy_enabled = enabled;
             prefs.fuzzy.z_zh = true;
         }
@@ -319,7 +321,8 @@ fn compact_quality_page_matches_display_and_selection() {
     let Some(core) = test_core() else { return };
     for (session_id, vertical) in [(431, false), (432, true)] {
         {
-            let mut prefs = core.prefs.write().unwrap();
+            let mut guard = core.prefs.write().unwrap();
+            let prefs = Arc::make_mut(&mut *guard);
             prefs.vertical_candidates = vertical;
             prefs.page_key_minus_eq = true;
         }
@@ -689,7 +692,7 @@ fn shortcuts_stay_second_and_space_commits_text_after_reranking() {
         assert!(!list.is_empty());
         assert!(list.iter().all(|c| tj_filter::vmode::parse_action_tag(c.comment.as_deref()).is_none()));
     }
-    core.prefs.write().unwrap().enable_datetime_shortcut = true;
+    Arc::make_mut(&mut *core.prefs.write().unwrap()).enable_datetime_shortcut = true;
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
     let model = NeuralReranker::try_open_from_data_dir(&data, 2)
         .map(|m| Arc::new(m.with_budget_policy(tj_lm::NeuralBudgetPolicy::unbounded())));

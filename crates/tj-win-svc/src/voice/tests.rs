@@ -40,7 +40,7 @@ fn manual_release_stops_capture_while_first_transcription_is_blocked() {
         *session = probe;
         *started_at = Instant::now() - Duration::from_secs(1);
     }
-    core.prefs.write().unwrap().voice_trigger_mode = "hold".into();
+    Arc::make_mut(&mut *core.prefs.write().unwrap()).voice_trigger_mode = "hold".into();
     vc.on_key_up(&core, false);
     stopped.recv_timeout(Duration::from_secs(2)).expect("stop waited for transcription queue");
     assert!(matches!(*vc.stage.lock().unwrap(), VoiceStage::Idle));
@@ -67,7 +67,7 @@ fn next_press_is_ready_while_previous_recognition_is_pending() {
         })
         .unwrap();
     ready.recv_timeout(Duration::from_secs(3)).unwrap();
-    core.prefs.write().unwrap().voice_trigger_mode = "toggle".into();
+    Arc::make_mut(&mut *core.prefs.write().unwrap()).voice_trigger_mode = "toggle".into();
     let first = silent_recording(&vc);
     vc.on_key_up(&core, false);
     assert!(matches!(

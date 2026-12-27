@@ -817,7 +817,7 @@ impl WindowCtx {
         } else {
             GetDpiForWindow(hwnd).max(96)
         };
-        let target_sz = self.core.snapshot_prefs().candidate_font_size as i32;
+        let target_sz = self.core.snapshot_prefs_arc().candidate_font_size as i32;
         if self.fonts.dpi != dpi || self.fonts.font_size != target_sz {
             self.fonts.destroy();
             self.fonts = FontSet::create(dpi, target_sz);
@@ -839,7 +839,7 @@ impl WindowCtx {
             GetDpiForWindow(hwnd).max(96)
         };
         self.active_dpi = dpi;
-        let target_sz = self.core.snapshot_prefs().candidate_font_size as i32;
+        let target_sz = self.core.snapshot_prefs_arc().candidate_font_size as i32;
         if self.fonts.dpi != dpi || self.fonts.font_size != target_sz {
             self.fonts.destroy();
             self.fonts = FontSet::create(dpi, target_sz);
@@ -1977,7 +1977,7 @@ pub(crate) unsafe fn reposition_and_show(hwnd: HWND, ctx: &mut WindowCtx) {
     let (win_w, win_h, is_toast) = if visible {
         KillTimer(hwnd, TIMER_MODE_TOAST_ID);
         KillTimer(hwnd, TIMER_PERSONAL_HINT_ID);
-        let prefs_for_size = ctx.core.snapshot_prefs();
+        let prefs_for_size = ctx.core.snapshot_prefs_arc();
         let vertical = prefs_for_size.vertical_candidates;
         let show_pinyin_row = prefs_for_size.show_pinyin_row || show_converted_base;
         let (w, h) = if view == PopupView::TranslateBar {
@@ -2078,7 +2078,7 @@ pub(crate) unsafe fn reposition_and_show(hwnd: HWND, ctx: &mut WindowCtx) {
     let max_x = (work.right - win_w - margin).max(work.left + margin);
     let x = anchor.x.clamp(work.left + margin, max_x);
 
-    let prefs_snap = ctx.core.snapshot_prefs();
+    let prefs_snap = ctx.core.snapshot_prefs_arc();
     let motion = prefs_snap.candidate_motion.as_str();
     ctx.anim.show(motion);
 
@@ -2132,7 +2132,7 @@ pub(crate) unsafe fn finish_opaque_frame(
 
 pub(crate) unsafe fn paint_popup(hwnd: HWND, ctx: &mut WindowCtx) {
     let dpi = ctx.ensure_dpi(hwnd);
-    let prefs_snap = ctx.core.snapshot_prefs();
+    let prefs_snap = ctx.core.snapshot_prefs_arc();
     let light = resolve_light_theme(&prefs_snap.theme_mode);
     let accent = prefs_snap.accent_theme;
     let motion = prefs_snap.candidate_motion.as_str();
@@ -4624,11 +4624,12 @@ pub(crate) unsafe extern "system" fn popup_wnd_proc(
         WM_TIMER => {
             if wparam == TIMER_ANIM_ID && !ptr.is_null() {
                 let ctx = &mut *ptr;
-                let motion = ctx.core.snapshot_prefs().candidate_motion;
-                if ctx.anim.step(&motion) {
+                let prefs = ctx.core.snapshot_prefs_arc();
+                let motion = prefs.candidate_motion.as_str();
+                if ctx.anim.step(motion) {
                     InvalidateRect(hwnd, null(), 0);
                 }
-                ctx.ensure_anim_timer(hwnd, &motion);
+                ctx.ensure_anim_timer(hwnd, motion);
             } else if wparam == TIMER_MODE_TOAST_ID && !ptr.is_null() {
                 KillTimer(hwnd, TIMER_MODE_TOAST_ID);
                 let ctx = &mut *ptr;
@@ -4796,7 +4797,7 @@ pub(crate) unsafe extern "system" fn popup_wnd_proc(
                             udb.has_user_word(&word),
                         )
                     };
-                    let prefs = ctx.core.snapshot_prefs();
+                    let prefs = ctx.core.snapshot_prefs_arc();
                     let light = resolve_light_theme(&prefs.theme_mode);
                     let accent = prefs.accent_theme;
 
@@ -4937,6 +4938,7 @@ pub(crate) unsafe extern "system" fn popup_wnd_proc(
             let _ = UnregisterHotKey(hwnd, HOTKEY_AI_ACTION_ID);
             settings_ui::shutdown_input_panel();
             settings_ui::shutdown_clipboard_panel();
+            settings_ui::shutdown_settings_window();
             if !ptr.is_null() {
                 let ctx = &mut *ptr;
                 ctx.destroy_backbuffer();
