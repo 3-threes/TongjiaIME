@@ -18,8 +18,12 @@ Set-Location $RepoRoot
 
 if (-not $SkipBuild) {
     if ($All) {
-        Write-Host '[build] Building tj-win-svc, tj-win-tsf, tj-settings (release, locked, offline)...' -ForegroundColor Cyan
-        cargo build --release --locked --offline -p tj-win-svc --bin tj-win-svc -p tj-win-tsf -p tj-settings --bin tj-settings
+        Write-Host '[build] Building tj-win-svc, tj-settings, tj-win-tsf (release, locked, offline)...' -ForegroundColor Cyan
+        cargo build --release --locked --offline -p tj-win-svc --bin tj-win-svc -p tj-settings --bin tj-settings
+        if ($LASTEXITCODE -ne 0) {
+            throw "cargo build (bins) failed with exit code $LASTEXITCODE"
+        }
+        cargo build --release --locked --offline -p tj-win-tsf --lib
     } else {
         Write-Host '[build] Building tj-win-svc (release, locked, offline)...' -ForegroundColor Cyan
         cargo build --release --locked --offline -p tj-win-svc --bin tj-win-svc
