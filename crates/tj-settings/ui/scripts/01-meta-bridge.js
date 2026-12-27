@@ -304,6 +304,7 @@
       clipboard_history_enabled: false
     },
     system_light: new URLSearchParams(location.search).get('theme') !== 'dark',
+    build_version: '1.0.1-beta.6',
     dict_entries: 2452750,
     lm_name: 'wanxiang-lts-zh-hans.gram',
     lm_size_mb: 364.5,
@@ -927,23 +928,6 @@
     voiceDownloadPercent: 0,
     statsPrivacy: false,
     statsSceneTab: 'auto',
-    recorder: {
-      loadedOnce: false,
-      source: 'both',
-      query: '',
-      status: { active: false },
-      items: [],
-      retryEngines: [],
-      activeDoc: null,
-      audioDocId: '',
-      starOnly: false,
-      stopping: false,
-      importing: false,
-      summarizing: false,
-      asking: false,
-      loadingDoc: false,
-      loadingAudio: false
-    },
     data: null
   };
 

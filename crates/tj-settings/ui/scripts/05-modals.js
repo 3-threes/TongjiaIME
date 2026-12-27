@@ -1673,6 +1673,10 @@
     }
 
     const pcEl = $('#pageContent');
+    const isWideView = !state.search.trim() && state.tab === 'dict';
+    pcEl.classList.toggle('is-wide', isWideView);
+    const mainPane = $('.main-pane');
+    if (mainPane) mainPane.classList.toggle('is-wide-view', isWideView);
     const viewSig = state.search.trim() ? `search` : `${state.tab}:${state.snippetsSubtab}`;
     const tabChanged = state._lastViewSig !== undefined && state._lastViewSig !== viewSig;
     state._lastViewSig = viewSig;

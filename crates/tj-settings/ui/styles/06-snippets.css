@@ -338,96 +338,161 @@
     gap: 10px;
   }
 
-  /* 更新和反馈页（无多余背景盒，品牌主视觉通透落地 + 克制精致操作区） */
+  /* 更新和反馈页（一体品牌英雄卡 + 清晰维护分组，顺应全局 720px 阅读版心） */
   .updates-wrap {
-    max-width: 560px;
-    margin: 0 auto;
+    width: 100%;
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: 20px;
+  }
+  .updates-wrap .section-group {
+    margin-bottom: 0;
   }
 
-  .about-hero {
+  .updates-hero-card {
+    background:
+      radial-gradient(64% 120% at 96% 0%, color-mix(in srgb, var(--accent) 13%, transparent) 0%, transparent 72%),
+      var(--bg-card);
+    border-radius: var(--radius-card);
+    box-shadow: var(--shadow-card);
+    overflow: hidden;
+  }
+
+  .updates-hero-top {
     display: flex;
-    flex-direction: column;
     align-items: center;
-    padding: 18px 16px 8px;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 20px 22px;
+  }
+
+  .updates-hero-brand {
+    display: flex;
+    align-items: center;
+    gap: 15px;
+    min-width: 0;
   }
 
   .updates-app-icon {
-    width: 64px;
-    height: 64px;
-    border-radius: 18px;
+    width: 52px;
+    height: 52px;
+    border-radius: 15px;
     background: linear-gradient(145deg, color-mix(in srgb, var(--accent) 88%, #fff 12%), var(--accent));
     box-shadow:
-      0 10px 26px color-mix(in srgb, var(--accent) 26%, transparent),
-      0 2px 6px rgba(0, 0, 0, 0.08),
+      0 8px 20px -4px color-mix(in srgb, var(--accent) 32%, transparent),
       inset 0 1px 0 rgba(255, 255, 255, 0.28);
     display: flex;
     align-items: center;
     justify-content: center;
-    margin-bottom: 13px;
+    flex-shrink: 0;
+  }
+
+  .updates-hero-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .updates-hero-title-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 9px;
   }
 
   .updates-app-name {
-    font-size: 20px;
-    font-weight: 700;
+    font-size: 18px;
+    font-weight: 600;
     color: var(--text-primary);
     letter-spacing: -0.02em;
     line-height: 1.25;
   }
 
-  .updates-app-ver {
-    margin-top: 4px;
-    font-size: 12.5px;
-    color: var(--text-muted);
+  .updates-ver-pill {
+    display: inline-flex;
+    align-items: center;
+    height: 22px;
+    padding: 0 9px;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent-text);
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    font-weight: 600;
     font-variant-numeric: tabular-nums;
   }
 
   .btn-check-update {
-    margin-top: 14px;
-    height: 32px;
-    padding: 0 16px;
+    height: 34px;
+    padding: 0 18px;
     border-radius: 9px;
-    border: 1px solid var(--border-control);
-    background: var(--bg-card);
-    color: var(--text-primary);
+    border: none;
+    background: var(--accent-text, var(--accent));
+    color: #FFFFFF;
     font-family: inherit;
-    font-size: 12.5px;
+    font-size: 13px;
     font-weight: 500;
     cursor: pointer;
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 6px;
-    box-shadow: var(--shadow-e1);
-    transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease, box-shadow 140ms ease, transform 90ms ease;
+    flex-shrink: 0;
+    box-shadow: 0 2px 8px -2px var(--accent-ring);
+    transition: background-color 140ms ease, filter 140ms ease, transform 90ms ease;
   }
-  .btn-check-update svg {
-    width: 13px;
-    height: 13px;
-    color: var(--text-muted);
-    transition: color 140ms ease, transform 220ms ease;
+  [data-theme="dark"] .btn-check-update {
+    background: color-mix(in srgb, var(--accent-ctrl, var(--accent)) 68%, #151722);
+    color: #FFFFFF;
   }
-  .btn-check-update:hover {
-    border-color: color-mix(in srgb, var(--accent) 45%, var(--border-control-hover));
-    color: var(--accent-text);
-    background: color-mix(in srgb, var(--accent) 6%, var(--bg-card));
-    box-shadow: var(--shadow-e2);
+  :root[data-accent="4"] .btn-check-update {
+    background: var(--accent);
+    color: var(--accent-fg);
   }
-  .btn-check-update:hover svg {
-    color: var(--accent-text);
-    transform: rotate(35deg);
+  :root[data-theme="dark"][data-accent="4"] .btn-check-update {
+    background: #3B4054;
+    color: #FFFFFF;
   }
-  .btn-check-update:active { transform: scale(0.975); }
+  .btn-check-update:hover:not(:disabled) {
+    filter: brightness(0.93);
+  }
+  [data-theme="dark"] .btn-check-update:hover:not(:disabled) {
+    filter: brightness(1.1);
+  }
+  .btn-check-update:active:not(:disabled) { transform: scale(0.97); }
+  .btn-check-update:disabled {
+    opacity: 0.65;
+    cursor: default;
+  }
+
+  .updates-hero-prefs {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    padding: 13px 22px;
+    border-top: 1px solid var(--border-divider);
+    background: color-mix(in srgb, var(--bg-card-subtle) 70%, transparent);
+  }
+
+  .updates-pref-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 13px;
+    color: var(--text-secondary);
+  }
 
   .changelog-card {
     background: var(--bg-card);
     border-radius: var(--radius-card);
     box-shadow: var(--shadow-card);
-    padding: 16px 20px;
+    padding: 18px 20px;
     display: flex;
     flex-direction: column;
-    gap: 11px;
+    gap: 12px;
   }
   .changelog-head {
     display: flex;

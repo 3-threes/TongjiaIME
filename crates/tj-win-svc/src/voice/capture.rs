@@ -869,18 +869,17 @@ fn mic_test_db_level(samples: &[f32]) -> f32 {
     ((db - MIN_DB) / (MAX_DB - MIN_DB)).clamp(0.0, 1.0)
 }
 
-/// AI 录音笔流式采集源：支持麦克风输入或 Windows 原生系统音频内录（WASAPI Loopback）。
+/// 实时双语字幕流式采集源：支持麦克风输入或 Windows 原生系统音频内录（WASAPI Loopback）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AudioStreamSource {
     Mic,
     SystemLoopback,
 }
 
-/// 连续无时长上限的 WASAPI 流式采集句柄（专供 AI 录音笔双路采集与实时切片）。
+/// 连续无时长上限的 WASAPI 流式采集句柄（供实时双语字幕采集与切片）。
 pub struct StreamCaptureHandle {
     stop_flag: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
-    error: Arc<Mutex<Option<String>>>,
 }
 
 impl StreamCaptureHandle {
@@ -896,18 +895,16 @@ impl StreamCaptureHandle {
         F: FnMut(&[f32], f32) + Send + 'static,
     {
         let stop_flag = Arc::new(AtomicBool::new(false));
-        let error = Arc::new(Mutex::new(None));
         let stop_c = Arc::clone(&stop_flag);
-        let err_c = Arc::clone(&error);
 
         let name = match source {
-            AudioStreamSource::Mic => "tj-rec-mic",
-            AudioStreamSource::SystemLoopback => "tj-rec-loopback",
+            AudioStreamSource::Mic => "tj-sub-mic",
+            AudioStreamSource::SystemLoopback => "tj-sub-loopback",
         };
         let handle = thread::Builder::new()
             .name(name.into())
             .spawn(move || {
-                let res = unsafe {
+                let _ = unsafe {
                     run_wasapi_stream(
                         source,
                         device_id.as_deref(),
@@ -917,23 +914,10 @@ impl StreamCaptureHandle {
                         &mut on_chunk,
                     )
                 };
-                if let Err(e) = res {
-                    if let Ok(mut g) = err_c.lock() {
-                        *g = Some(e);
-                    }
-                }
             })
             .ok();
 
-        Self {
-            stop_flag,
-            handle,
-            error,
-        }
-    }
-
-    pub fn last_error(&self) -> Option<String> {
-        self.error.lock().ok().and_then(|g| g.clone())
+        Self { stop_flag, handle }
     }
 
     pub fn stop_and_join(&mut self) {

@@ -233,7 +233,7 @@
       </div>
 
       <div class="section-group">
-        <div class="section-label"><span>拼写与候选</span></div>
+        <div class="section-label"><span>拼写与纠错</span></div>
         <div class="card">
           <div class="setting-row" data-demo="typo">
             <div class="row-title">智能拼写纠错</div>
@@ -267,19 +267,24 @@
             </div>
           </div>
 
-          <div class="setting-row clickable" id="rowOpenEmojiModal" data-demo="emoji_kaomoji">
-            <div class="row-title">表情和颜文字推荐</div>
-            <div class="row-right">
-              <span class="count-tag ${hintAnyOn ? 'accent' : ''}">${hintText}</span>
-              <button class="btn" type="button" id="btnOpenEmojiModal">设置</button>
-            </div>
-          </div>
-
           <div class="setting-row clickable" id="rowOpenFuzzyModal" data-demo="fuzzy">
             <div class="row-title">模糊拼音</div>
             <div class="row-right">
               <span class="count-tag ${p.fuzzy_enabled ? 'accent' : ''}">${p.fuzzy_enabled ? (fzCount > 0 ? `已开 ${fzCount} 项` : '已开启') : '关闭'}</span>
               <button class="btn" type="button" id="btnOpenFuzzyModal">设置</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="section-group">
+        <div class="section-label"><span>候选与学习</span></div>
+        <div class="card">
+          <div class="setting-row clickable" id="rowOpenEmojiModal" data-demo="emoji_kaomoji">
+            <div class="row-title">表情和颜文字推荐</div>
+            <div class="row-right">
+              <span class="count-tag ${hintAnyOn ? 'accent' : ''}">${hintText}</span>
+              <button class="btn" type="button" id="btnOpenEmojiModal">设置</button>
             </div>
           </div>
 
@@ -380,9 +385,8 @@
       </div>
 
       <div class="section-group">
-        <div class="section-label"><span>标点与场景</span></div>
+        <div class="section-label"><span>标点与格式</span></div>
         <div class="card">
-
           <div class="setting-row" data-demo="slash_dunhao">
             <div class="row-title">按 / 输出顿号</div>
             <div class="row-right">
@@ -424,7 +428,12 @@
               <button class="switch ${p.auto_space ? 'on' : ''}" data-toggle="auto_space" aria-label="中英文自动留白"></button>
             </div>
           </div>
+        </div>
+      </div>
 
+      <div class="section-group">
+        <div class="section-label"><span>输入场景</span></div>
+        <div class="card">
           <div class="setting-row" data-demo="traditional">
             <div class="row-title">通用繁体输出</div>
             <div class="row-right">
@@ -952,7 +961,7 @@
       voice_cloud_audio_ms: 0, voice_cloud_avg_ms: 0
     };
 
-    const sub = state.aiSubTab === 'voice' ? 'voice' : (state.aiSubTab === 'recorder' ? 'recorder' : 'text');
+    const sub = state.aiSubTab === 'voice' ? 'voice' : 'text';
     const voiceEngine = (p.voice_engine === 'cloud' || p.voice_engine === 'auto') ? p.voice_engine : 'local';
     const isCloud = voiceEngine === 'cloud';
     const isAuto = voiceEngine === 'auto';
@@ -1030,9 +1039,7 @@
         <div class="segmented" data-seg-id="ai-subtab" role="tablist" aria-label="AI 类型">
           <button type="button" class="seg-btn ${sub === 'text' ? 'active' : ''}" role="tab" aria-selected="${sub === 'text' ? 'true' : 'false'}" data-ai-subtab="text">文字 AI</button>
           <button type="button" class="seg-btn ${sub === 'voice' ? 'active' : ''}" role="tab" aria-selected="${sub === 'voice' ? 'true' : 'false'}" data-ai-subtab="voice">语音 AI</button>
-          <button type="button" class="seg-btn ${sub === 'recorder' ? 'active' : ''}" role="tab" aria-selected="${sub === 'recorder' ? 'true' : 'false'}" data-ai-subtab="recorder">录音笔</button>
         </div>
-        ${sub === 'recorder' ? '' : `
         <div class="ai-top-bar-right">
           <div class="ai-range-tabs" role="radiogroup" aria-label="用量统计范围">
             <button type="button" class="ai-range-tab ${range === 'today' ? 'active' : ''}" data-ai-range="today">今日</button>
@@ -1042,7 +1049,6 @@
           <span class="ai-top-sep" aria-hidden="true"></span>
           <button type="button" class="ai-reset-btn" id="btnResetAiUsage" ${hasUsageAny ? '' : 'disabled'}>清空</button>
         </div>
-        `}
       </div>
     `;
 
@@ -1458,7 +1464,7 @@
 
     return `
       ${topBar}
-      ${sub === 'recorder' ? renderRecorderPane() : (sub === 'voice' ? voicePane : textPane)}
+      ${sub === 'voice' ? voicePane : textPane}
     `;
   }
 

@@ -177,15 +177,11 @@ async function runCdpRegression(browserExe, htmlFile) {
         if (voiceSub) voiceSub.click();
         const voiceText = document.body.innerText;
         const hasVoiceSub = voiceText.includes('语音 AI') && (voiceText.includes('识别方式') || voiceText.includes('模型配置'));
-        const recSub = document.querySelector('[data-ai-subtab="recorder"]');
-        if (recSub) recSub.click();
-        await new Promise(r => setTimeout(r, 80));
-        const recText = document.body.innerText;
-        const hasRecorderSub = Boolean(document.getElementById('btnRecStart')) && recText.includes('双路会议') && recText.includes('导入音视频');
-        const recOverflow = document.documentElement.scrollWidth > window.innerWidth + 2;
-        return { hasTranslateRow, hasActionRow, hasStyleModal, hasDlBtn: Boolean(dlBtn), hasVoiceSub, hasRecorderSub, recOverflow };
+        const noRecorderSub = !document.querySelector('[data-ai-subtab="recorder"]') && !document.getElementById('btnRecStart');
+        const aiOverflow = document.documentElement.scrollWidth > window.innerWidth + 2;
+        return { hasTranslateRow, hasActionRow, hasStyleModal, hasDlBtn: Boolean(dlBtn), hasVoiceSub, noRecorderSub, aiOverflow };
       })()`);
-      assert.ok(aiCheck.hasTranslateRow && aiCheck.hasActionRow && aiCheck.hasStyleModal && aiCheck.hasVoiceSub && aiCheck.hasRecorderSub && !aiCheck.recOverflow, `[${theme}] AI tab check failed: ${JSON.stringify(aiCheck)}`);
+      assert.ok(aiCheck.hasTranslateRow && aiCheck.hasActionRow && aiCheck.hasStyleModal && aiCheck.hasVoiceSub && aiCheck.noRecorderSub && !aiCheck.aiOverflow, `[${theme}] AI tab check failed: ${JSON.stringify(aiCheck)}`);
 
       // Check Voice offline model selector modal shows exact real model names & descriptions
       const modalCheck = await evalJs(`(() => {

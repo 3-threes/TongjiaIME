@@ -1,9 +1,6 @@
   /* ================= 设置界面细腻微动效 + 功能行悬浮动态打字演示卡 ================= */
   .card {
-    transition: box-shadow 0.22s var(--ease-out), transform 0.22s var(--ease-out);
-  }
-  .card:hover {
-    box-shadow: var(--shadow-card-hover);
+    transition: box-shadow 0.22s var(--ease-out);
   }
   .switch::after {
     transition: transform 220ms cubic-bezier(0.34, 1.56, 0.64, 1), width 130ms ease;

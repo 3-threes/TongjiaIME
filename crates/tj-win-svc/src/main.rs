@@ -196,7 +196,6 @@ const TRAY_CMD_TOGGLE_TRADITIONAL: u32 = 2011;
 const TRAY_CMD_TOGGLE_TOOLBAR: u32 = 2012;
 const TRAY_CMD_VOICE: u32 = 2013;
 const TRAY_CMD_UPDATES: u32 = 2014;
-const TRAY_CMD_RECORDER: u32 = 2015;
 const TRAY_CMD_SUBTITLE: u32 = 2016;
 
 /// 默认每页候选个数（对齐微信输入法 PC 版图一默认 9 个，可在功能面板切换 9/7/5）
@@ -4638,7 +4637,6 @@ impl ServiceCore {
         let light = resolve_light_theme(&prefs.theme_mode);
         let accent = prefs.accent_theme;
         let voice_recording = voice::hook::is_recording_flag();
-        let rec_active = VOICE_CTRL.get().is_some_and(|v| v.recorder_is_active());
         let sub_active = VOICE_CTRL.get().is_some_and(|v| v.subtitle_is_active());
         let ver_raw = env!("TJ_BUILD_VERSION");
         let ver_badge = ver_raw
@@ -4684,26 +4682,6 @@ impl ServiceCore {
                     checked: voice_recording,
                     toggle: None,
                     live_dot: if voice_recording {
-                        Some(popup_menu::LiveDot::Recording)
-                    } else {
-                        None
-                    },
-                },
-                popup_menu::MenuEntry::Item {
-                    id: TRAY_CMD_RECORDER,
-                    label: if rec_active {
-                        "停止 AI 录音笔"
-                    } else {
-                        "AI 录音笔"
-                    }
-                    .to_string(),
-                    shortcut: String::new(),
-                    badge: None,
-                    icon: popup_menu::MenuIcon::Recorder,
-                    danger: false,
-                    checked: rec_active,
-                    toggle: None,
-                    live_dot: if rec_active {
                         Some(popup_menu::LiveDot::Recording)
                     } else {
                         None
@@ -4901,11 +4879,6 @@ impl ServiceCore {
             TRAY_CMD_VOICE => {
                 if let (Some(vc), Some(core)) = (VOICE_CTRL.get(), GLOBAL_CORE.get()) {
                     vc.toggle_dictation(core);
-                }
-            }
-            TRAY_CMD_RECORDER => {
-                if let (Some(vc), Some(core)) = (VOICE_CTRL.get(), GLOBAL_CORE.get()) {
-                    vc.recorder_toggle_hotkey(core);
                 }
             }
             TRAY_CMD_SUBTITLE => {

@@ -89,7 +89,6 @@ pub(crate) enum MenuIcon {
     Settings,
     Toolbar,
     Voice,
-    Recorder,
     Subtitle,
     Panel,
     Clipboard,
@@ -741,11 +740,6 @@ unsafe fn draw_menu_icon(g: *mut GpGraphics, icon: MenuIcon, cx: f32, cy: f32, s
             GdipDrawArc(g, pen, cx - ar, cy - s * 0.24, ar * 2.0, ar * 1.85, 10.0, 160.0);
             GdipDrawLine(g, pen, cx, cy + s * 0.26, cx, cy + s * 0.39);
             GdipDrawLine(g, pen, cx - s * 0.16, cy + s * 0.39, cx + s * 0.16, cy + s * 0.39);
-        }
-        MenuIcon::Recorder => {
-            let ro = s * 0.36;
-            GdipDrawEllipse(g, pen, cx - ro, cy - ro, ro * 2.0, ro * 2.0);
-            fill_dot(g, cx, cy, (s * 0.15).max(1.8), color);
         }
         MenuIcon::Subtitle => {
             let w = s * 0.82;

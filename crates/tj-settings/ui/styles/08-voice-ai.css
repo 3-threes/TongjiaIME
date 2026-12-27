@@ -458,7 +458,7 @@
     color: var(--text-secondary);
   }
   .voice-hero-foot {
-    padding: 12px 18px;
+    padding: 14px 20px;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -469,8 +469,8 @@
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    font-size: 13.5px;
-    font-weight: 500;
+    font-size: 14px;
+    font-weight: 400;
     color: var(--text-primary);
   }
   .voice-subpanel {
@@ -481,8 +481,8 @@
     content: "";
     position: absolute;
     top: 0;
-    left: 18px;
-    right: 18px;
+    left: 20px;
+    right: 20px;
     height: 1px;
     background: var(--border-divider);
   }
@@ -779,8 +779,8 @@
     content: "";
     position: absolute;
     top: 0;
-    left: 18px;
-    right: 18px;
+    left: 20px;
+    right: 20px;
     height: 1px;
     background: var(--border-divider);
   }
@@ -909,8 +909,8 @@
     content: "";
     position: absolute;
     top: 0;
-    left: 18px;
-    right: 18px;
+    left: 20px;
+    right: 20px;
     height: 1px;
     background: var(--border-divider);
   }
@@ -921,7 +921,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    margin-bottom: 12px;
+    margin-bottom: 14px;
     flex-wrap: wrap;
   }
   .ai-top-bar-right {
@@ -1003,9 +1003,9 @@
   .ai-metric-strip {
     background: color-mix(in srgb, var(--text-primary) 3.4%, transparent);
     border: none;
-    border-radius: 12px;
+    border-radius: var(--radius-card);
     box-shadow: none;
-    padding: 12px 16px;
+    padding: 14px 20px;
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -1089,10 +1089,10 @@
   /* 模型接口工作台卡片 */
   .ai-config-card {
     background: var(--bg-card);
-    border: 1px solid var(--border-card);
+    border: none;
     border-radius: var(--radius-card);
     box-shadow: var(--shadow-card);
-    padding: 16px 18px 17px;
+    padding: 18px 20px 18px;
   }
   .ai-card-head {
     display: flex;
