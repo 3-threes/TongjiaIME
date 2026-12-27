@@ -63,10 +63,10 @@ const AC_SRC_OVER_U8: u8 = 0;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const WM_APP_SYNC_TOOLBAR: u32 = WM_APP + 31;
 
-/// 柔和投影透明外边距（dp）
-const SHADOW_PAD_X_DP: f32 = 12.0;
-const SHADOW_PAD_TOP_DP: f32 = 8.0;
-const SHADOW_PAD_BOTTOM_DP: f32 = 14.0;
+/// 极致贴身微接触投影外边距（dp）
+const SHADOW_PAD_X_DP: f32 = 5.0;
+const SHADOW_PAD_TOP_DP: f32 = 3.0;
+const SHADOW_PAD_BOTTOM_DP: f32 = 6.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum ToolbarAction {
@@ -876,12 +876,26 @@ unsafe fn render_layered_toolbar(hwnd: HWND) {
     let mut mode_draw: Option<(&'static str, D2D_RECT_F, COLORREF)> = None;
 
     with_pargb_graphics(dib_bits as *mut u8, win_w, win_h, |gp| {
-        // 1. 轻柔投影
+        // 1. 极致贴身微接触投影（6 步平滑微衰减，总外扩仅 2dp，彻底消除大灰圈与台阶感）
         let shadow_rgb = if state.light { (18u8, 20u8, 38u8) } else { (0u8, 0u8, 0u8) };
-        let layers: [(f32, f32, u8); 3] = if state.light {
-            [(6.5, 5.5, 10), (3.5, 3.0, 14), (1.2, 1.2, 16)]
+        let layers: [(f32, f32, u8); 6] = if state.light {
+            [
+                (2.2, 1.8, 2),
+                (1.7, 1.4, 3),
+                (1.3, 1.1, 4),
+                (0.9, 0.8, 5),
+                (0.5, 0.5, 6),
+                (0.2, 0.3, 7),
+            ]
         } else {
-            [(7.5, 6.0, 26), (4.0, 3.5, 34), (1.4, 1.4, 42)]
+            [
+                (2.6, 2.0, 7),
+                (2.0, 1.6, 9),
+                (1.5, 1.2, 12),
+                (1.0, 0.9, 15),
+                (0.6, 0.6, 18),
+                (0.2, 0.3, 20),
+            ]
         };
         for (spread_dp, dy_dp, a) in layers {
             let sp = dpf(spread_dp, dpi);
@@ -889,10 +903,10 @@ unsafe fn render_layered_toolbar(hwnd: HWND) {
             fill_round_rect(
                 gp,
                 ox - sp,
-                oy + dy - sp * 0.65,
+                oy + dy - sp * 0.55,
                 cw + sp * 2.0,
-                ch + sp * 1.65,
-                r_card + sp * 0.65,
+                ch + sp * 1.55,
+                r_card + sp * 0.55,
                 argb(a, shadow_rgb.0, shadow_rgb.1, shadow_rgb.2),
             );
         }

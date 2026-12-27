@@ -144,30 +144,38 @@
     font-weight: 450;
     cursor: pointer;
     text-align: left;
+    overflow: hidden;
     transition: background 140ms ease, color 160ms ease, transform 140ms var(--ease-out);
+  }
+
+  .nav-ripple {
+    position: absolute;
+    width: 12px;
+    height: 12px;
+    margin: -6px 0 0 -6px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.34);
+    pointer-events: none;
+    animation: navRippleOut 500ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
   }
 
   .nav-ico {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 18px;
-    height: 18px;
+    width: 20px;
+    height: 20px;
     flex-shrink: 0;
     transform-origin: center;
   }
 
   .nav-item svg {
-    width: 17px;
-    height: 17px;
+    width: 18.5px;
+    height: 18.5px;
     flex-shrink: 0;
-    opacity: 0.92;
-    transition: opacity 150ms ease, color 150ms ease, transform 200ms var(--ease-out);
-  }
-
-  .nav-item svg .ico-fill {
-    opacity: 0.14;
-    transition: opacity 180ms ease;
+    overflow: visible;
+    opacity: 0.9;
+    transition: opacity 150ms ease, color 150ms ease;
   }
 
   .nav-item:hover {
@@ -177,11 +185,6 @@
 
   .nav-item:hover svg {
     opacity: 1;
-    transform: scale(1.06);
-  }
-
-  .nav-item:hover svg .ico-fill {
-    opacity: 0.22;
   }
 
   .nav-item.active,
@@ -194,10 +197,6 @@
   .nav-item.active svg {
     opacity: 1;
     color: var(--accent-fg);
-  }
-
-  .nav-item.active svg .ico-fill {
-    opacity: 0.28;
   }
 
   /* 右侧主内容区 */

@@ -14,10 +14,10 @@ pub(super) const TAP_H_DP: f32 = 34.0;
 pub(super) const REC_THINK_W_DP: f32 = 78.0;
 pub(super) const REC_THINK_H_DP: f32 = 32.0;
 
-/// 柔和接触影外延安全边距（dp）
-pub(super) const PAD_X_DP: f32 = 14.0;
-pub(super) const PAD_TOP_DP: f32 = 10.0;
-pub(super) const PAD_BOTTOM_DP: f32 = 14.0;
+/// 贴身微接触影外延安全边距（dp）
+pub(super) const PAD_X_DP: f32 = 7.0;
+pub(super) const PAD_TOP_DP: f32 = 5.0;
+pub(super) const PAD_BOTTOM_DP: f32 = 7.0;
 
 #[derive(Clone, Copy)]
 pub(super) enum VoiceBarMode<'a> {
@@ -240,7 +240,11 @@ pub(super) unsafe fn paint_voice_bar(
             let by = (stack_bottom - bh).max(d(4.0));
             let br = bh * 0.5;
 
-            for &(spread, dy, alpha) in &[(2.0f32, 2.0f32, 9u8), (0.8, 1.0, 13)] {
+            for &(spread, dy, alpha) in &[
+                (1.2f32, 1.1f32, 3u8),
+                (0.7, 0.7, 5),
+                (0.3, 0.4, 7),
+            ] {
                 let e = d(spread);
                 let sh = bh + e * 1.05;
                 fill_round_rect(
@@ -293,16 +297,27 @@ pub(super) unsafe fn paint_voice_bar(
             ));
         }
 
-        // 2. 主胶囊柔和暗调接触阴影（无任何外圈涟漪或厚光环，极致干净通透）
+        // 2. 主胶囊极致贴身微接触阴影（平滑多步衰减、无厚重灰圈）
         let is_rec = matches!(mode, VoiceBarMode::Listening { .. });
         let is_idle_hover = matches!(mode, VoiceBarMode::Idle { hovered: true, .. });
 
         let shadow_layers: &[(f32, f32, u8)] = if is_rec {
-            &[(3.6, 3.8, 11), (1.8, 2.2, 16), (0.7, 1.0, 20)]
+            &[
+                (1.8, 1.6, 3),
+                (1.3, 1.2, 4),
+                (0.9, 0.9, 5),
+                (0.5, 0.6, 6),
+                (0.2, 0.3, 7),
+            ]
         } else if is_idle_hover {
-            &[(2.8, 3.0, 10), (1.4, 1.6, 14), (0.5, 0.8, 18)]
+            &[
+                (1.5, 1.3, 3),
+                (1.0, 0.9, 4),
+                (0.6, 0.6, 5),
+                (0.2, 0.3, 6),
+            ]
         } else {
-            &[(2.2, 2.4, 9), (1.0, 1.3, 13), (0.4, 0.6, 17)]
+            &[(1.2, 1.0, 3), (0.7, 0.7, 4), (0.3, 0.4, 6)]
         };
         for &(spread, dy, alpha) in shadow_layers {
             let e = d(spread);

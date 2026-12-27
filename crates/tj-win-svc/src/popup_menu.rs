@@ -70,9 +70,9 @@ const WM_APP_SHOW_MENU: u32 = WM_APP + 21;
 const WM_APP_HIDE_MENU: u32 = WM_APP + 22;
 const TIMER_DISMISS_ID: usize = 201;
 
-const SHADOW_PAD_X_DP: f32 = 14.0;
-const SHADOW_PAD_TOP_DP: f32 = 10.0;
-const SHADOW_PAD_BOTTOM_DP: f32 = 18.0;
+const SHADOW_PAD_X_DP: f32 = 7.0;
+const SHADOW_PAD_TOP_DP: f32 = 5.0;
+const SHADOW_PAD_BOTTOM_DP: f32 = 8.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[allow(dead_code)]
@@ -1323,21 +1323,25 @@ unsafe fn render_layered_menu(hwnd: HWND) {
     let mut text_cmds: Vec<MenuTextCmd> = Vec::with_capacity(hits.len() * 2);
 
     with_pargb_graphics(dib_bits as *mut u8, win_w, win_h, |gp| {
-        // 1. 柔和多层物理投影
+        // 1. 贴身轻柔物理投影（6 步平滑衰减，总扩散仅 3.4dp，干净无灰圈）
         let shadow_rgb = if light { (18u8, 20u8, 38u8) } else { (0u8, 0u8, 0u8) };
-        let layers: [(f32, f32, u8); 4] = if light {
+        let layers: [(f32, f32, u8); 6] = if light {
             [
-                (9.0, 8.0, 9),
-                (5.5, 5.0, 13),
-                (2.8, 2.6, 16),
-                (1.0, 1.0, 18),
+                (3.4, 2.8, 3),
+                (2.6, 2.2, 4),
+                (1.9, 1.6, 5),
+                (1.3, 1.1, 6),
+                (0.7, 0.7, 7),
+                (0.3, 0.4, 8),
             ]
         } else {
             [
-                (10.0, 9.0, 26),
-                (6.0, 5.5, 34),
-                (3.0, 2.8, 40),
-                (1.0, 1.0, 46),
+                (4.0, 3.2, 8),
+                (3.0, 2.5, 11),
+                (2.2, 1.8, 14),
+                (1.4, 1.2, 17),
+                (0.8, 0.8, 20),
+                (0.3, 0.4, 22),
             ]
         };
         for (spread_dp, dy_dp, a) in layers {
@@ -1346,10 +1350,10 @@ unsafe fn render_layered_menu(hwnd: HWND) {
             fill_round_rect(
                 gp,
                 ox - sp,
-                oy + dy - sp * 0.65,
+                oy + dy - sp * 0.55,
                 cw + sp * 2.0,
-                ch + sp * 1.65,
-                r_card + sp * 0.72,
+                ch + sp * 1.55,
+                r_card + sp * 0.55,
                 argb(a, shadow_rgb.0, shadow_rgb.1, shadow_rgb.2),
             );
         }

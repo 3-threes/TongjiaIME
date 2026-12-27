@@ -35,19 +35,32 @@
     }
   }
 
-  function triggerNavIconPop(btn) {
+  function triggerNavIconPop(btn, ev) {
     if (!btn) return;
     btn.classList.remove('is-popping');
     void btn.offsetWidth;
     btn.classList.add('is-popping');
     clearTimeout(btn._popTimer);
-    btn._popTimer = setTimeout(() => btn.classList.remove('is-popping'), 420);
+    btn._popTimer = setTimeout(() => btn.classList.remove('is-popping'), 620);
+
+    // 点击处实时扩散柔光涟漪，增强点击确认感
+    const oldRip = btn.querySelector('.nav-ripple');
+    if (oldRip) oldRip.remove();
+    const rip = document.createElement('span');
+    rip.className = 'nav-ripple';
+    const rc = btn.getBoundingClientRect();
+    const rx = (ev && typeof ev.clientX === 'number' && ev.clientX > 0) ? (ev.clientX - rc.left) : 22;
+    const ry = (ev && typeof ev.clientY === 'number' && ev.clientY > 0) ? (ev.clientY - rc.top) : (rc.height / 2);
+    rip.style.left = `${Math.round(rx)}px`;
+    rip.style.top = `${Math.round(ry)}px`;
+    btn.appendChild(rip);
+    setTimeout(() => rip.remove(), 520);
   }
 
   function renderNav() {
     const nav = $('#navList');
     if (!nav) return;
-    // 仅首次构建 DOM，后续原地切换 .active，保留弹簧滑动指示胶囊与图标点击微动效
+    // 仅首次构建 DOM，后续原地切换 .active，保留弹簧滑动指示胶囊与部件级图标动效
     if (!nav.dataset.built) {
       nav.innerHTML = `<div class="nav-active-pill" aria-hidden="true"></div>` + NAV_ITEMS.map(item => `
         <button class="nav-item" data-tab="${item.id}" type="button">
@@ -58,7 +71,7 @@
       nav.dataset.built = '1';
 
       nav.querySelectorAll('.nav-item').forEach(btn => {
-        btn.onclick = () => {
+        btn.onclick = (ev) => {
           const nextTab = btn.dataset.tab;
           state.tab = nextTab;
           state.activeModal = null;
@@ -69,7 +82,7 @@
             $('#searchClear').classList.remove('show');
           }
           $('#scrollBody').scrollTop = 0;
-          triggerNavIconPop(btn);
+          triggerNavIconPop(btn, ev);
           render();
         };
       });
@@ -141,8 +154,7 @@
               <span class="radio-dot ${isSp ? 'checked' : ''}"></span>
               <span class="row-title">双拼与音形</span>
             </div>
-            <div class="row-right" style="gap:8px;">
-              <button class="btn" id="btnOpenShuangpinMap" type="button" style="height:28px;padding:0 10px;font-size:12px;">键位图</button>
+            <div class="row-right">
               <div class="dropdown-wrap" data-scheme-drop="sp">
                 <button class="select-trigger" data-scheme-trigger="sp" type="button">
                   <span>${shuangpinName(curSpKey)}</span>

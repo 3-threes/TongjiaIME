@@ -1549,18 +1549,6 @@
       checkUpdates.onclick = () => checkRelease(false);
       syncUpdateButton();
     }
-    const btnOpenShuangpinMap = $('#btnOpenShuangpinMap');
-    if (btnOpenShuangpinMap) {
-      btnOpenShuangpinMap.onclick = (e) => {
-        e.stopPropagation();
-        const cur = state.data.prefs.shuangpin || 'xiaohe';
-        state.spMapScheme = (cur === 'xiaohe_yinxing' || cur === 'xiaohe' || cur === 'ziranma' || cur === 'microsoft' || cur === 'shoudao' || cur === 'zhineng_abc' || cur === 'pinyin_jiajia')
-          ? cur
-          : (state.lastShuangpin || 'xiaohe');
-        state.activeModal = 'shuangpin_map';
-        renderSheetModal();
-      };
-    }
     root.querySelectorAll('[data-shift-toggle-mode]').forEach(btn => {
       btn.onclick = () => {
         const mode = btn.dataset.shiftToggleMode || 'both';

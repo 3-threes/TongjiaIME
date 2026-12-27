@@ -2751,7 +2751,12 @@ unsafe fn paint_translate_card(
         r + 1.5,
         argb(20, brand_rgb.0, brand_rgb.1, brand_rgb.2),
     );
-    for &(expand, dy, alpha) in &[(4.5f32, 5.8f32, 10u8), (2.2, 3.2, 14), (0.8, 1.4, 18)] {
+    for &(expand, dy, alpha) in &[
+        (2.4f32, 2.2f32, 3u8),
+        (1.6, 1.5, 4),
+        (0.9, 0.9, 6),
+        (0.3, 0.4, 7),
+    ] {
         fill_round_rect(
             g,
             cx - expand,
@@ -2993,7 +2998,12 @@ unsafe fn paint_ai_action_card(
         r + 1.5,
         argb(20, brand_rgb.0, brand_rgb.1, brand_rgb.2),
     );
-    for &(expand, dy, alpha) in &[(4.5f32, 5.8f32, 10u8), (2.2, 3.2, 14), (0.8, 1.4, 18)] {
+    for &(expand, dy, alpha) in &[
+        (2.4f32, 2.2f32, 3u8),
+        (1.6, 1.5, 4),
+        (0.9, 0.9, 6),
+        (0.3, 0.4, 7),
+    ] {
         fill_round_rect(
             g,
             cx - expand,
@@ -3471,11 +3481,12 @@ unsafe fn paint_notice_card(
         return;
     };
 
-    // 蓬松柔和的漫反射浮空投影（严格 PARGB，深浅桌面零发灰发白）
+    // 贴身轻柔投影（严格 PARGB，收紧半径告别厚灰圈）
     for &(spread, dy, alpha) in &[
-        (5.4f32, 5.2f32, 8u8),
-        (2.8, 2.8, 12),
-        (1.0, 1.2, 16),
+        (2.2f32, 1.9f32, 3u8),
+        (1.5, 1.4, 4),
+        (0.9, 0.9, 5),
+        (0.4, 0.5, 7),
     ] {
         let e = d(spread);
         let sh = pill_h + e * 1.1;

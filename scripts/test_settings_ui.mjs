@@ -226,24 +226,18 @@ async function runCdpRegression(browserExe, htmlFile) {
         `[${theme}] Release readiness UI check failed: ${JSON.stringify(releaseReadinessCheck)}`
       );
 
-      // Check Shuangpin keymap modal, common-han switch, and Shift/Enter customization controls
+      // Check common-han switch, no Shuangpin keymap button, and Shift/Enter customization controls
       const inputPolishCheck = await evalJs(`(() => {
         document.querySelector('.nav-item[data-tab="input"]').click();
         const hasCommonHan = Boolean(document.querySelector('[data-toggle="prefer_common_han"]'));
-        const mapBtn = document.getElementById('btnOpenShuangpinMap');
-        if (mapBtn) mapBtn.click();
-        const box = document.getElementById('sheetBox');
-        const hasSpMap = Boolean(box && box.innerText.includes('双拼键位图') && box.innerText.includes('小鹤双拼'));
-        const mapOverflow = box ? box.scrollWidth > box.clientWidth + 2 : true;
-        const closeMap = document.getElementById('btnSpMapClose');
-        if (closeMap) closeMap.click();
+        const noSpMap = !document.getElementById('btnOpenShuangpinMap');
         document.querySelector('.nav-item[data-tab="shortcuts"]').click();
         const hasShiftMode = Boolean(document.querySelector('[data-shift-toggle-mode="left"]')) && Boolean(document.querySelector('[data-shift-toggle-mode="off"]'));
         const hasEnterMode = Boolean(document.querySelector('[data-enter-commits="1"]')) && Boolean(document.querySelector('[data-shift-commit-raw="0"]'));
-        return { hasCommonHan, hasSpMap, mapOverflow, hasShiftMode, hasEnterMode };
+        return { hasCommonHan, noSpMap, hasShiftMode, hasEnterMode };
       })()`);
       assert.ok(
-        inputPolishCheck.hasCommonHan && inputPolishCheck.hasSpMap && !inputPolishCheck.mapOverflow && inputPolishCheck.hasShiftMode && inputPolishCheck.hasEnterMode,
+        inputPolishCheck.hasCommonHan && inputPolishCheck.noSpMap && inputPolishCheck.hasShiftMode && inputPolishCheck.hasEnterMode,
         `[${theme}] Input polish UI check failed: ${JSON.stringify(inputPolishCheck)}`
       );
     }

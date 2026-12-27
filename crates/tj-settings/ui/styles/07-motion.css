@@ -15,54 +15,157 @@
     transition: background 0.18s var(--ease-out), color 0.18s var(--ease-out), transform 0.14s var(--ease-out);
   }
   .nav-item:active {
-    transform: scale(0.975);
+    transform: scale(0.97);
   }
 
-  /* 侧栏图标点击专属弹簧微动效（点击任意导航项即刻有物理反馈） */
-  @keyframes navPopTap {
-    0% { transform: scale(1); }
-    35% { transform: translateY(1.8px) scale(0.88); }
-    72% { transform: translateY(-1.2px) scale(1.14); }
-    100% { transform: none; }
-  }
-  @keyframes navPopBounce {
-    0% { transform: scale(1); }
-    38% { transform: translateY(-2.4px) scale(1.16, 0.92); }
-    70% { transform: translateY(0.8px) scale(0.95, 1.08); }
-    100% { transform: none; }
-  }
-  @keyframes navPopSparkle {
-    0% { transform: rotate(0deg) scale(1); }
-    45% { transform: rotate(24deg) scale(1.22); }
-    78% { transform: rotate(-6deg) scale(0.96); }
-    100% { transform: none; }
-  }
-  @keyframes navPopTilt {
-    0% { transform: scale(1) rotate(0deg); }
-    40% { transform: scale(1.14) rotate(-8deg); }
-    74% { transform: scale(0.97) rotate(4deg); }
-    100% { transform: none; }
-  }
-  @keyframes navPopSpin {
-    0% { transform: rotate(0deg) scale(1); }
-    58% { transform: rotate(180deg) scale(1.12); }
-    100% { transform: rotate(180deg) scale(1); }
-  }
-  @keyframes navPopPulse {
-    0% { transform: scale(1); }
-    42% { transform: scale(1.2); }
-    76% { transform: scale(0.94); }
-    100% { transform: none; }
+  @keyframes navRippleOut {
+    0% { transform: scale(0.6); opacity: 0.65; }
+    100% { transform: scale(19); opacity: 0; }
   }
 
-  .nav-item.is-popping[data-tab="input"] .nav-ico { animation: navPopTap 360ms cubic-bezier(0.22, 1.25, 0.36, 1); }
-  .nav-item.is-popping[data-tab="voice"] .nav-ico { animation: navPopBounce 380ms cubic-bezier(0.22, 1.25, 0.36, 1); }
-  .nav-item.is-popping[data-tab="ai"] .nav-ico { animation: navPopSparkle 420ms cubic-bezier(0.22, 1.25, 0.36, 1); }
-  .nav-item.is-popping[data-tab="snippets"] .nav-ico { animation: navPopTilt 380ms cubic-bezier(0.22, 1.25, 0.36, 1); }
-  .nav-item.is-popping[data-tab="appearance"] .nav-ico { animation: navPopSpin 420ms cubic-bezier(0.22, 1, 0.36, 1); }
-  .nav-item.is-popping[data-tab="dict"] .nav-ico { animation: navPopBounce 360ms cubic-bezier(0.22, 1.25, 0.36, 1); }
-  .nav-item.is-popping[data-tab="shortcuts"] .nav-ico { animation: navPopTap 360ms cubic-bezier(0.22, 1.25, 0.36, 1); }
-  .nav-item.is-popping[data-tab="updates"] .nav-ico { animation: navPopPulse 380ms cubic-bezier(0.22, 1.25, 0.36, 1); }
+  /* ================= 侧栏 8 大图标部件级真实动态交互（悬停轻动 + 点击生动演绎） ================= */
+  .ico-svg * {
+    transform-box: fill-box;
+    transform-origin: center;
+  }
+
+  /* 1. 键盘输入：4 颗键帽与空格键依次波浪敲击弹跳 */
+  @keyframes icoKeyStrike {
+    0%, 100% { transform: translateY(0) scale(1); }
+    35% { transform: translateY(2.2px) scale(0.84); }
+    70% { transform: translateY(-0.9px) scale(1.08); }
+  }
+  .nav-item:hover .ico-input .p-k1,
+  .nav-item.is-popping .ico-input .p-k1 { animation: icoKeyStrike 360ms cubic-bezier(0.22, 1.3, 0.36, 1) 0ms; }
+  .nav-item:hover .ico-input .p-k2,
+  .nav-item.is-popping .ico-input .p-k2 { animation: icoKeyStrike 360ms cubic-bezier(0.22, 1.3, 0.36, 1) 65ms; }
+  .nav-item:hover .ico-input .p-k3,
+  .nav-item.is-popping .ico-input .p-k3 { animation: icoKeyStrike 360ms cubic-bezier(0.22, 1.3, 0.36, 1) 130ms; }
+  .nav-item:hover .ico-input .p-k4,
+  .nav-item.is-popping .ico-input .p-k4 { animation: icoKeyStrike 360ms cubic-bezier(0.22, 1.3, 0.36, 1) 195ms; }
+  .nav-item.is-popping .ico-input .p-space { animation: icoKeyStrike 380ms cubic-bezier(0.22, 1.3, 0.36, 1) 140ms; }
+
+  /* 2. 语音输入：麦克风轻扬律动 + 两侧声波弧向外发散 */
+  .ico-voice .p-wave-l,
+  .ico-voice .p-wave-r {
+    opacity: 0.45;
+    transition: opacity 180ms ease, transform 220ms var(--ease-out);
+  }
+  .nav-item.active .ico-voice .p-wave-l,
+  .nav-item.active .ico-voice .p-wave-r {
+    opacity: 0.88;
+  }
+  @keyframes icoMicBounce {
+    0%, 100% { transform: translateY(0) scale(1); }
+    38% { transform: translateY(-2.4px) scale(1.07); }
+    72% { transform: translateY(0.8px) scale(0.96); }
+  }
+  @keyframes icoWaveLeft {
+    0% { transform: translateX(1.5px) scale(0.7); opacity: 0.25; }
+    50% { transform: translateX(-1.8px) scale(1.18); opacity: 1; }
+    100% { transform: translateX(0) scale(1); opacity: 0.85; }
+  }
+  @keyframes icoWaveRight {
+    0% { transform: translateX(-1.5px) scale(0.7); opacity: 0.25; }
+    50% { transform: translateX(1.8px) scale(1.18); opacity: 1; }
+    100% { transform: translateX(0) scale(1); opacity: 0.85; }
+  }
+  .nav-item:hover .ico-voice .p-mic,
+  .nav-item.is-popping .ico-voice .p-mic { animation: icoMicBounce 480ms cubic-bezier(0.22, 1.25, 0.36, 1); }
+  .nav-item:hover .ico-voice .p-wave-l,
+  .nav-item.is-popping .ico-voice .p-wave-l { animation: icoWaveLeft 520ms var(--ease-out); }
+  .nav-item:hover .ico-voice .p-wave-r,
+  .nav-item.is-popping .ico-voice .p-wave-r { animation: icoWaveRight 520ms var(--ease-out); }
+
+  /* 3. AI：主星顺时针 90° 绽放旋转 + 两颗副星错峰蹦出闪烁 */
+  @keyframes icoAiSpin {
+    0% { transform: rotate(0deg) scale(1); }
+    50% { transform: rotate(90deg) scale(1.18); }
+    100% { transform: rotate(90deg) scale(1); }
+  }
+  @keyframes icoAiTwinkle {
+    0% { transform: scale(0.35) rotate(-20deg); opacity: 0.2; }
+    55% { transform: scale(1.42) rotate(18deg); opacity: 1; }
+    100% { transform: scale(1) rotate(0deg); opacity: 1; }
+  }
+  .nav-item:hover .ico-ai .p-star-main,
+  .nav-item.is-popping .ico-ai .p-star-main { animation: icoAiSpin 540ms cubic-bezier(0.22, 1.2, 0.36, 1); }
+  .nav-item:hover .ico-ai .p-star-s1,
+  .nav-item.is-popping .ico-ai .p-star-s1 { animation: icoAiTwinkle 500ms cubic-bezier(0.22, 1.35, 0.36, 1) 80ms; }
+  .nav-item:hover .ico-ai .p-star-s2,
+  .nav-item.is-popping .ico-ai .p-star-s2 { animation: icoAiTwinkle 460ms cubic-bezier(0.22, 1.35, 0.36, 1) 150ms; }
+
+  /* 4. 输入板：两行内容条逐行流畅滑绘 + 右下角微章弹性跳出 */
+  @keyframes icoDrawLine {
+    0% { stroke-dasharray: 14; stroke-dashoffset: 14; opacity: 0.3; }
+    100% { stroke-dasharray: 14; stroke-dashoffset: 0; opacity: 1; }
+  }
+  @keyframes icoChipJump {
+    0%, 100% { transform: scale(1) rotate(0deg); }
+    45% { transform: scale(1.48) rotate(16deg); }
+    78% { transform: scale(0.92) rotate(-5deg); }
+  }
+  .nav-item:hover .ico-snippets .p-line1,
+  .nav-item.is-popping .ico-snippets .p-line1 { animation: icoDrawLine 360ms var(--ease-out) 0ms; }
+  .nav-item:hover .ico-snippets .p-line2,
+  .nav-item.is-popping .ico-snippets .p-line2 { animation: icoDrawLine 360ms var(--ease-out) 90ms; }
+  .nav-item:hover .ico-snippets .p-chip,
+  .nav-item.is-popping .ico-snippets .p-chip { animation: icoChipJump 480ms cubic-bezier(0.22, 1.3, 0.36, 1) 120ms; }
+
+  /* 5. 外观：外圈太阳光线顺时针旋转 90° + 核心圆盘轻弹 */
+  @keyframes icoSunRaysSpin {
+    0% { transform: rotate(0deg) scale(0.94); }
+    60% { transform: rotate(90deg) scale(1.1); }
+    100% { transform: rotate(90deg) scale(1); }
+  }
+  @keyframes icoSunCorePop {
+    0%, 100% { transform: scale(1); }
+    45% { transform: scale(1.24); }
+  }
+  .nav-item:hover .ico-appearance .p-sun-rays,
+  .nav-item.is-popping .ico-appearance .p-sun-rays { animation: icoSunRaysSpin 560ms cubic-bezier(0.22, 1.15, 0.36, 1); }
+  .nav-item:hover .ico-appearance .p-sun-core,
+  .nav-item.is-popping .ico-appearance .p-sun-core { animation: icoSunCorePop 480ms cubic-bezier(0.22, 1.3, 0.36, 1); }
+
+  /* 6. 个人中心：头像轻盈歪头致意 + 肩部微扬 */
+  @keyframes icoUserNod {
+    0%, 100% { transform: translateY(0) rotate(0deg); }
+    32% { transform: translateY(-2.2px) rotate(-14deg); }
+    68% { transform: translateY(0.5px) rotate(9deg); }
+  }
+  @keyframes icoUserShoulder {
+    0%, 100% { transform: translateY(0) scaleX(1); }
+    45% { transform: translateY(-1.2px) scaleX(1.08); }
+  }
+  .nav-item:hover .ico-dict .p-head,
+  .nav-item.is-popping .ico-dict .p-head { animation: icoUserNod 520ms cubic-bezier(0.22, 1.25, 0.36, 1); }
+  .nav-item:hover .ico-dict .p-body,
+  .nav-item.is-popping .ico-dict .p-body { animation: icoUserShoulder 460ms var(--ease-out); }
+
+  /* 7. 快捷键：前后两枚立体键帽真实错峰按压回弹 */
+  @keyframes icoCapPress {
+    0%, 100% { transform: translate(0, 0) scale(1); }
+    38% { transform: translate(0.9px, 2.4px) scale(0.9); }
+    72% { transform: translate(0, -0.8px) scale(1.05); }
+  }
+  .nav-item:hover .ico-shortcuts .p-cap-front,
+  .nav-item.is-popping .ico-shortcuts .p-cap-front { animation: icoCapPress 420ms cubic-bezier(0.22, 1.3, 0.36, 1) 0ms; }
+  .nav-item:hover .ico-shortcuts .p-cap-back,
+  .nav-item.is-popping .ico-shortcuts .p-cap-back { animation: icoCapPress 420ms cubic-bezier(0.22, 1.3, 0.36, 1) 110ms; }
+
+  /* 8. 更新和反馈：双弧箭头丝滑旋转 180° + 中心信号点脉冲 */
+  @keyframes icoSyncSpin {
+    0% { transform: rotate(0deg); }
+    100% { transform: rotate(180deg); }
+  }
+  @keyframes icoSyncPulse {
+    0%, 100% { transform: scale(1); }
+    45% { transform: scale(1.6); }
+  }
+  .nav-item:hover .ico-updates .p-sync-ring,
+  .nav-item.is-popping .ico-updates .p-sync-ring { animation: icoSyncSpin 560ms cubic-bezier(0.22, 1.15, 0.36, 1); }
+  .nav-item:hover .ico-updates .p-sync-dot,
+  .nav-item.is-popping .ico-updates .p-sync-dot { animation: icoSyncPulse 480ms cubic-bezier(0.22, 1.3, 0.36, 1); }
 
   /* 交互控件弹性微触感（单选点、复选框、点击行、主题色胶囊） */
   .radio-dot::after {
@@ -85,7 +188,8 @@
   }
   @media (prefers-reduced-motion: reduce) {
     .nav-active-pill,
-    .nav-item.is-popping .nav-ico,
+    .nav-ripple,
+    .ico-svg *,
     .page-container.tab-entering .section-group {
       animation: none !important;
       transition-duration: 1ms !important;
