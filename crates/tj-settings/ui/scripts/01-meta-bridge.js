@@ -404,6 +404,7 @@
       model_dir: 'data\\asr\\x-asr',
       model_size_mb: 167.5,
       installed_models: urlParams.get('voice_model') === '1' ? ['standard'] : [],
+      installed_model_sizes_mb: urlParams.get('voice_model') === '1' ? { standard: 167.5 } : {},
       active_local_model: 'standard',
       has_cloud_api_key: false,
       has_llm_api_key: true,
@@ -547,6 +548,11 @@
       return { ok: true, data: { removed: true, total: mockDb.personal_entities.length, items: structuredClone(mockDb.personal_entities) } };
     }
     if (action === 'voice_status') {
+      const tier = mockDb.prefs.voice_local_model === 'large' && (mockDb.voice.installed_models || []).includes('large')
+        ? 'large'
+        : ((mockDb.voice.installed_models || []).includes('standard') ? 'standard' : (mockDb.voice.active_local_model || 'standard'));
+      mockDb.voice.active_local_model = tier;
+      mockDb.voice.model_size_mb = (mockDb.voice.installed_model_sizes_mb && mockDb.voice.installed_model_sizes_mb[tier]) || (tier === 'large' ? 937.0 : 167.5);
       mockDb.voice.conflict_with_deferred = Boolean(mockDb.prefs.voice_enabled && mockDb.prefs.deferred_mode && mockDb.prefs.deferred_trigger_key === 'right_alt');
       return { ok: true, data: structuredClone(mockDb.voice) };
     }
@@ -570,6 +576,9 @@
       mockDb.voice.active_local_model = tier;
       if (!Array.isArray(mockDb.voice.installed_models)) mockDb.voice.installed_models = [];
       if (!mockDb.voice.installed_models.includes(tier)) mockDb.voice.installed_models.push(tier);
+      if (!mockDb.voice.installed_model_sizes_mb) mockDb.voice.installed_model_sizes_mb = {};
+      mockDb.voice.installed_model_sizes_mb[tier] = tier === 'large' ? 937.0 : 167.5;
+      mockDb.voice.model_size_mb = mockDb.voice.installed_model_sizes_mb[tier];
       return { ok: true, tier };
     }
     if (action === 'translate_model_status') {
@@ -723,6 +732,11 @@
       return { ok: true, data: { removed: true, total: mockDb.personal_entities.length, items: structuredClone(mockDb.personal_entities) } };
     }
     if (action === 'voice_status') {
+      const tier = mockDb.prefs.voice_local_model === 'large' && (mockDb.voice.installed_models || []).includes('large')
+        ? 'large'
+        : ((mockDb.voice.installed_models || []).includes('standard') ? 'standard' : (mockDb.voice.active_local_model || 'standard'));
+      mockDb.voice.active_local_model = tier;
+      mockDb.voice.model_size_mb = (mockDb.voice.installed_model_sizes_mb && mockDb.voice.installed_model_sizes_mb[tier]) || (tier === 'large' ? 937.0 : 167.5);
       mockDb.voice.conflict_with_deferred = Boolean(mockDb.prefs.voice_enabled && mockDb.prefs.deferred_mode && mockDb.prefs.deferred_trigger_key === 'right_alt');
       return { ok: true, data: structuredClone(mockDb.voice) };
     }
@@ -746,6 +760,9 @@
       mockDb.voice.active_local_model = tier;
       if (!Array.isArray(mockDb.voice.installed_models)) mockDb.voice.installed_models = [];
       if (!mockDb.voice.installed_models.includes(tier)) mockDb.voice.installed_models.push(tier);
+      if (!mockDb.voice.installed_model_sizes_mb) mockDb.voice.installed_model_sizes_mb = {};
+      mockDb.voice.installed_model_sizes_mb[tier] = tier === 'large' ? 937.0 : 167.5;
+      mockDb.voice.model_size_mb = mockDb.voice.installed_model_sizes_mb[tier];
       return { ok: true, tier };
     }
     if (action === 'translate_model_status') {

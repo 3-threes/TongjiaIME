@@ -116,8 +116,23 @@ fn voice_status_reports_x_asr_without_loading_models() {
         if status.model_installed {
             assert_eq!(status.model_dir, controller.x_asr_dir().display().to_string());
             assert!(status.model_size_mb > 0.0);
+            assert_eq!(
+                status.installed_model_sizes_mb.get("standard").copied(),
+                Some(status.model_size_mb)
+            );
         }
         assert!(controller.recognizer.try_cached().is_none());
+    }
+    if controller.installed_local_tiers().iter().any(|t| t == "large") {
+        let mut large_prefs = UserPrefs::default();
+        large_prefs.voice_local_model = "large".into();
+        let large_status = controller.status(&large_prefs);
+        assert_eq!(large_status.active_local_model, "large");
+        assert!(large_status.model_size_mb > 500.0);
+        assert_eq!(
+            large_status.installed_model_sizes_mb.get("large").copied(),
+            Some(large_status.model_size_mb)
+        );
     }
 }
 

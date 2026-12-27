@@ -546,7 +546,7 @@ impl Default for EngineConfig {
             corner_quotes: false,
             enable_en_gloss: false,
             uppercase_enters_composition: false,
-            prefer_common_han: false,
+            prefer_common_han: true,
             shift_commit_raw: true,
             enter_commits_candidate: false,
             enable_neural_rerank: true,

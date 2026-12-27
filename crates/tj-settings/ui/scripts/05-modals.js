@@ -329,7 +329,10 @@
         const isActive = isInstalled && activeTier === tier;
         const isDownloading = Boolean(dlLabel && dlTier === tier);
         const canDownload = Boolean(info.available);
-        const sizeText = `${!canDownload && !isInstalled ? '约 ' : ''}${info.size_mb} MB`;
+        const diskMb = Number((v.installed_model_sizes_mb && v.installed_model_sizes_mb[tier]) || (isActive ? v.model_size_mb : 0));
+        const sizeText = isInstalled && diskMb > 0
+          ? `${Math.round(diskMb)} MB`
+          : `${!canDownload && !isInstalled ? '约 ' : ''}${info.size_mb} MB`;
 
         let rightHtml = '';
         if (isDownloading) {
@@ -403,7 +406,14 @@
           const tier = el.dataset.pickVoiceTier === 'large' ? 'large' : 'standard';
           const name = tier === 'large' ? (cat.large.name || 'Qwen3-ASR-0.6B') : (cat.standard.name || 'X-ASR-zh-en');
           await savePrefs(pr => { pr.voice_local_model = tier; }, `已切换至 ${name}`);
-          if (state.data.voice) state.data.voice.active_local_model = tier;
+          const st = await rpc('voice_status').catch(() => null);
+          if (st?.ok && st.data) {
+            state.data.voice = st.data;
+          } else if (state.data.voice) {
+            state.data.voice.active_local_model = tier;
+            const knownMb = state.data.voice.installed_model_sizes_mb && state.data.voice.installed_model_sizes_mb[tier];
+            if (knownMb) state.data.voice.model_size_mb = knownMb;
+          }
           renderSheetModal();
           render();
         };

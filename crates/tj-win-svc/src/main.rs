@@ -1020,7 +1020,7 @@ impl ServiceCore {
         cfg.corner_quotes = p.corner_quotes;
         cfg.shift_commit_raw = p.shift_commit_raw;
         cfg.enter_commits_candidate = p.enter_commits_candidate;
-        cfg.prefer_common_han = p.prefer_common_han;
+        cfg.prefer_common_han = true;
         cfg.enable_en_gloss = p.enable_en_gloss;
         cfg.enable_emoji_hint = p.enable_emoji_hint;
         cfg.enable_kaomoji_hint = p.enable_kaomoji_hint;

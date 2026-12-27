@@ -260,13 +260,6 @@
             </div>
           </div>
 
-          <div class="setting-row">
-            <div class="row-title">优先常用汉字</div>
-            <div class="row-right">
-              <button class="switch ${p.prefer_common_han ? 'on' : ''}" data-toggle="prefer_common_han" aria-label="优先常用汉字"></button>
-            </div>
-          </div>
-
           <div class="setting-row clickable" id="rowOpenFuzzyModal" data-demo="fuzzy">
             <div class="row-title">模糊拼音</div>
             <div class="row-right">

@@ -438,7 +438,7 @@ struct PrefsDto {
     shift_commit_raw: bool,
     #[serde(default)]
     enter_commits_candidate: bool,
-    #[serde(default)]
+    #[serde(default = "default_true_dto")]
     prefer_common_han: bool,
     enable_en_gloss: bool,
     #[serde(default = "default_true_dto")]
@@ -1081,6 +1081,7 @@ fn build_voice_status(core: &ServiceCore, prefs: &UserPrefs) -> crate::voice::Vo
         model_dir: String::new(),
         model_size_mb: 0.0,
         installed_models: Vec::new(),
+        installed_model_sizes_mb: std::collections::BTreeMap::new(),
         active_local_model: prefs.voice_local_model.clone(),
         has_cloud_api_key: crate::voice::cloud::has_saved_api_key(&key_path),
         has_llm_api_key: crate::voice::cloud::has_saved_api_key(&llm_key_path),

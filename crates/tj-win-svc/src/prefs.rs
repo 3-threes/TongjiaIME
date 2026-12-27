@@ -169,7 +169,7 @@ impl Default for UserPrefs {
             shift_toggle_mode: tj_core::ShiftToggleMode::Both,
             shift_commit_raw: true,
             enter_commits_candidate: false,
-            prefer_common_han: false,
+            prefer_common_han: true,
             enable_en_gloss: false,
             enable_emoji_hint: true,
             enable_kaomoji_hint: true,

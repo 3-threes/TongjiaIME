@@ -22,9 +22,9 @@
     try {
       const result = await rpc('download_voice_model', { tier: norm });
       if (!result?.ok) throw new Error();
-      const status = await rpc('voice_status');
-      if (status?.ok && status.data) state.data.voice = status.data;
       await savePrefs(pr => { pr.voice_local_model = norm; }, '');
+      const status = await rpc('voice_status').catch(() => null);
+      if (status?.ok && status.data) state.data.voice = status.data;
       const cat = getVoiceCatalogModels();
       const name = norm === 'large' ? (cat.large.name || 'Qwen3-ASR-0.6B') : (cat.standard.name || 'X-ASR-zh-en');
       showToast(`${name} 已就绪`);

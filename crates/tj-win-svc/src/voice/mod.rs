@@ -102,6 +102,7 @@ pub struct VoiceStatusDto {
     pub model_dir: String,
     pub model_size_mb: f64,
     pub installed_models: Vec<String>,
+    pub installed_model_sizes_mb: std::collections::BTreeMap<String, f64>,
     pub active_local_model: String,
     pub has_cloud_api_key: bool,
     pub has_llm_api_key: bool,
@@ -1284,26 +1285,46 @@ impl VoiceController {
         (entries, terms)
     }
 
+    fn tier_disk_bytes(&self, tier: &str, dir: &Path) -> u64 {
+        if tier == "large" {
+            qwen3_asr_total_bytes(dir)
+        } else {
+            use tj_asr::x_asr::{DECODER_FILE, ENCODER_FILE, JOINER_FILE};
+            [ENCODER_FILE, DECODER_FILE, JOINER_FILE]
+                .iter()
+                .filter_map(|file| std::fs::metadata(dir.join(file)).ok())
+                .map(|meta| meta.len())
+                .sum()
+        }
+    }
+
+    fn bytes_to_mb(bytes: u64) -> f64 {
+        (bytes as f64 * 10.0 / (1024.0 * 1024.0)).round() / 10.0
+    }
+
     pub fn status(&self, prefs: &UserPrefs) -> VoiceStatusDto {
         let installed_models = self.installed_local_tiers();
+        let mut installed_model_sizes_mb = std::collections::BTreeMap::new();
+        for tier in &installed_models {
+            let dir = self.x_asr_dir_for_tier(tier);
+            let mb = Self::bytes_to_mb(self.tier_disk_bytes(tier, &dir));
+            installed_model_sizes_mb.insert(tier.clone(), mb);
+        }
         let active = self.resolve_active_local_dir(&prefs.voice_local_model);
         let installed = active.is_some();
         let (active_local_model, x_dir) = active
             .unwrap_or_else(|| (prefs.voice_local_model.clone(), self.x_asr_dir()));
         // 只统计当前激活本地规格的 ONNX 文件大小，不启动识别器。
-        let bytes: u64 = if !installed {
-            0
-        } else if active_local_model == "large" {
-            qwen3_asr_total_bytes(&x_dir)
+        let size_mb = if !installed {
+            0.0
         } else {
-            use tj_asr::x_asr::{DECODER_FILE, ENCODER_FILE, JOINER_FILE};
-            [ENCODER_FILE, DECODER_FILE, JOINER_FILE]
-                .iter()
-                .filter_map(|file| std::fs::metadata(x_dir.join(file)).ok())
-                .map(|meta| meta.len())
-                .sum()
+            installed_model_sizes_mb
+                .get(&active_local_model)
+                .copied()
+                .unwrap_or_else(|| {
+                    Self::bytes_to_mb(self.tier_disk_bytes(&active_local_model, &x_dir))
+                })
         };
-        let size_mb = (bytes as f64 * 10.0 / (1024.0 * 1024.0)).round() / 10.0;
         let vocab_count = llm::parse_vocab_lines(&self.read_vocab_raw()).len();
         let history_count = self.history.count();
         VoiceStatusDto {
@@ -1311,6 +1332,7 @@ impl VoiceController {
             model_dir: x_dir.display().to_string(),
             model_size_mb: size_mb,
             installed_models,
+            installed_model_sizes_mb,
             active_local_model,
             has_cloud_api_key: cloud::has_saved_api_key(&self.api_key_path),
             has_llm_api_key: cloud::has_saved_api_key(&self.llm_key_path),

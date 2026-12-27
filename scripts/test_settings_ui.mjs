@@ -222,18 +222,18 @@ async function runCdpRegression(browserExe, htmlFile) {
         `[${theme}] Release readiness UI check failed: ${JSON.stringify(releaseReadinessCheck)}`
       );
 
-      // Check common-han switch, no Shuangpin keymap button, and Shift/Enter customization controls
+      // Check common-han is built-in (no redundant switch), no Shuangpin keymap button, and Shift/Enter customization controls
       const inputPolishCheck = await evalJs(`(() => {
         document.querySelector('.nav-item[data-tab="input"]').click();
-        const hasCommonHan = Boolean(document.querySelector('[data-toggle="prefer_common_han"]'));
+        const noCommonHan = !document.querySelector('[data-toggle="prefer_common_han"]');
         const noSpMap = !document.getElementById('btnOpenShuangpinMap');
         document.querySelector('.nav-item[data-tab="shortcuts"]').click();
         const hasShiftMode = Boolean(document.querySelector('[data-shift-toggle-mode="left"]')) && Boolean(document.querySelector('[data-shift-toggle-mode="off"]'));
         const hasEnterMode = Boolean(document.querySelector('[data-enter-commits="1"]')) && Boolean(document.querySelector('[data-shift-commit-raw="0"]'));
-        return { hasCommonHan, noSpMap, hasShiftMode, hasEnterMode };
+        return { noCommonHan, noSpMap, hasShiftMode, hasEnterMode };
       })()`);
       assert.ok(
-        inputPolishCheck.hasCommonHan && inputPolishCheck.noSpMap && inputPolishCheck.hasShiftMode && inputPolishCheck.hasEnterMode,
+        inputPolishCheck.noCommonHan && inputPolishCheck.noSpMap && inputPolishCheck.hasShiftMode && inputPolishCheck.hasEnterMode,
         `[${theme}] Input polish UI check failed: ${JSON.stringify(inputPolishCheck)}`
       );
     }
