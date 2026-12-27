@@ -3086,7 +3086,7 @@ impl ServiceCore {
                             slot.session.chinese_punctuation,
                             x,
                             y,
-                            true,
+                            popup_menu::MenuAnchor::TaskbarTray,
                         );
                         KeyOutcome::Consumed
                     }
@@ -4631,13 +4631,20 @@ impl ServiceCore {
         cn_punct: bool,
         x: i32,
         y: i32,
-        prefer_above: bool,
+        anchor: popup_menu::MenuAnchor,
     ) {
         let traditional = self.traditional_mode.load(Ordering::Relaxed);
         let prefs = self.snapshot_prefs();
         let light = resolve_light_theme(&prefs.theme_mode);
         let accent = prefs.accent_theme;
         let voice_recording = voice::hook::is_recording_flag();
+        let rec_active = VOICE_CTRL.get().is_some_and(|v| v.recorder_is_active());
+        let sub_active = VOICE_CTRL.get().is_some_and(|v| v.subtitle_is_active());
+        let ver_raw = env!("TJ_BUILD_VERSION");
+        let ver_badge = ver_raw
+            .split_once('-')
+            .map(|(_, pre)| pre.to_string())
+            .unwrap_or_else(|| format!("v{ver_raw}"));
         if let Some(core) = GLOBAL_CORE.get() {
             let core_cb = Arc::clone(core);
             let entries = vec![
@@ -4663,15 +4670,6 @@ impl ServiceCore {
                 ]),
                 popup_menu::MenuEntry::Separator,
                 popup_menu::MenuEntry::Item {
-                    id: TRAY_CMD_TOGGLE_TOOLBAR,
-                    label: "显示工具栏".to_string(),
-                    shortcut: String::new(),
-                    icon: popup_menu::MenuIcon::Toolbar,
-                    danger: false,
-                    checked: false,
-                    toggle: Some(prefs.show_toolbar),
-                },
-                popup_menu::MenuEntry::Item {
                     id: TRAY_CMD_VOICE,
                     label: if voice_recording {
                         "停止语音输入"
@@ -4680,90 +4678,130 @@ impl ServiceCore {
                     }
                     .to_string(),
                     shortcut: "右 Alt".to_string(),
+                    badge: None,
                     icon: popup_menu::MenuIcon::Voice,
                     danger: false,
                     checked: voice_recording,
                     toggle: None,
+                    live_dot: if voice_recording {
+                        Some(popup_menu::LiveDot::Recording)
+                    } else {
+                        None
+                    },
                 },
                 popup_menu::MenuEntry::Item {
                     id: TRAY_CMD_RECORDER,
-                    label: if VOICE_CTRL.get().is_some_and(|v| v.recorder_is_active()) {
+                    label: if rec_active {
                         "停止 AI 录音笔"
                     } else {
                         "AI 录音笔"
                     }
                     .to_string(),
                     shortcut: String::new(),
-                    icon: popup_menu::MenuIcon::Voice,
+                    badge: None,
+                    icon: popup_menu::MenuIcon::Recorder,
                     danger: false,
-                    checked: VOICE_CTRL.get().is_some_and(|v| v.recorder_is_active()),
+                    checked: rec_active,
                     toggle: None,
+                    live_dot: if rec_active {
+                        Some(popup_menu::LiveDot::Recording)
+                    } else {
+                        None
+                    },
                 },
                 popup_menu::MenuEntry::Item {
                     id: TRAY_CMD_SUBTITLE,
-                    label: if VOICE_CTRL.get().is_some_and(|v| v.subtitle_is_active()) {
+                    label: if sub_active {
                         "关闭实时字幕"
                     } else {
                         "实时双语字幕"
                     }
                     .to_string(),
                     shortcut: String::new(),
-                    icon: popup_menu::MenuIcon::Panel,
+                    badge: None,
+                    icon: popup_menu::MenuIcon::Subtitle,
                     danger: false,
-                    checked: VOICE_CTRL.get().is_some_and(|v| v.subtitle_is_active()),
+                    checked: sub_active,
                     toggle: None,
+                    live_dot: if sub_active {
+                        Some(popup_menu::LiveDot::Accent)
+                    } else {
+                        None
+                    },
                 },
+                popup_menu::MenuEntry::Separator,
                 popup_menu::MenuEntry::Item {
                     id: TRAY_CMD_SNIPPETS,
                     label: "输入板".to_string(),
                     shortcut: prefs.panel_hotkey.clone(),
+                    badge: None,
                     icon: popup_menu::MenuIcon::Panel,
                     danger: false,
                     checked: false,
                     toggle: None,
+                    live_dot: None,
                 },
                 popup_menu::MenuEntry::Item {
                     id: TRAY_CMD_CLIPBOARD,
                     label: "剪贴板".to_string(),
                     shortcut: prefs.clipboard_hotkey.clone(),
+                    badge: None,
                     icon: popup_menu::MenuIcon::Clipboard,
                     danger: false,
                     checked: false,
                     toggle: None,
+                    live_dot: None,
+                },
+                popup_menu::MenuEntry::Item {
+                    id: TRAY_CMD_TOGGLE_TOOLBAR,
+                    label: "悬浮工具栏".to_string(),
+                    shortcut: String::new(),
+                    badge: None,
+                    icon: popup_menu::MenuIcon::Toolbar,
+                    danger: false,
+                    checked: false,
+                    toggle: Some(prefs.show_toolbar),
+                    live_dot: None,
                 },
                 popup_menu::MenuEntry::Separator,
                 popup_menu::MenuEntry::Item {
                     id: TRAY_CMD_DICT,
                     label: "个人中心".to_string(),
                     shortcut: String::new(),
+                    badge: None,
                     icon: popup_menu::MenuIcon::User,
                     danger: false,
                     checked: false,
                     toggle: None,
+                    live_dot: None,
                 },
                 popup_menu::MenuEntry::Item {
                     id: TRAY_CMD_SETTINGS,
                     label: "设置".to_string(),
                     shortcut: String::new(),
+                    badge: None,
                     icon: popup_menu::MenuIcon::Settings,
                     danger: false,
                     checked: false,
                     toggle: None,
+                    live_dot: None,
                 },
                 popup_menu::MenuEntry::Item {
                     id: TRAY_CMD_UPDATES,
                     label: "更新和反馈".to_string(),
-                    shortcut: env!("TJ_BUILD_VERSION").to_string(),
+                    shortcut: String::new(),
+                    badge: Some(ver_badge),
                     icon: popup_menu::MenuIcon::Info,
                     danger: false,
                     checked: false,
                     toggle: None,
+                    live_dot: None,
                 },
             ];
             popup_menu::show_popup_menu(popup_menu::MenuRequest {
                 x,
                 y,
-                prefer_above,
+                anchor,
                 accent,
                 light,
                 entries,
@@ -4785,7 +4823,10 @@ impl ServiceCore {
                         disp.chinese_punctuation,
                     )
                 };
-                self.open_tray_menu(sid, 0, chinese, cn_punct, x, y, true);
+                let anchor = toolbar::current_toolbar_content_rect()
+                    .map(|rect| popup_menu::MenuAnchor::Toolbar { rect })
+                    .unwrap_or(popup_menu::MenuAnchor::Cursor { prefer_above: true });
+                self.open_tray_menu(sid, 0, chinese, cn_punct, x, y, anchor);
             }
             toolbar::ToolbarAction::ToggleChinese => {
                 self.on_tray_menu_cmd(0, 0, TRAY_CMD_TOGGLE_CHINESE);

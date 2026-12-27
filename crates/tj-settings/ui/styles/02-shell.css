@@ -107,7 +107,30 @@
     flex: 1;
   }
 
+  .nav-active-pill {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    height: 40px;
+    border-radius: 10px;
+    background: var(--nav-active-bg);
+    box-shadow:
+      0 3px 10px -2px var(--accent-ring),
+      inset 0 1px 0 rgba(255, 255, 255, 0.22);
+    pointer-events: none;
+    z-index: 0;
+    opacity: 0;
+    transition:
+      transform 310ms cubic-bezier(0.22, 1.16, 0.36, 1),
+      opacity 180ms ease,
+      background 220ms ease;
+    will-change: transform;
+  }
+
   .nav-item {
+    position: relative;
+    z-index: 1;
     display: flex;
     align-items: center;
     gap: 11px;
@@ -118,18 +141,33 @@
     background: transparent;
     color: var(--sidebar-text);
     font-size: 13.5px;
-    font-weight: 400;
+    font-weight: 450;
     cursor: pointer;
     text-align: left;
-    transition: background 140ms ease, color 140ms ease, box-shadow 180ms ease;
+    transition: background 140ms ease, color 160ms ease, transform 140ms var(--ease-out);
+  }
+
+  .nav-ico {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
+    transform-origin: center;
   }
 
   .nav-item svg {
     width: 17px;
     height: 17px;
     flex-shrink: 0;
-    opacity: 0.88;
-    transition: opacity 120ms ease, color 120ms ease;
+    opacity: 0.92;
+    transition: opacity 150ms ease, color 150ms ease, transform 200ms var(--ease-out);
+  }
+
+  .nav-item svg .ico-fill {
+    opacity: 0.14;
+    transition: opacity 180ms ease;
   }
 
   .nav-item:hover {
@@ -137,16 +175,29 @@
     color: var(--sidebar-text-hover);
   }
 
+  .nav-item:hover svg {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+
+  .nav-item:hover svg .ico-fill {
+    opacity: 0.22;
+  }
+
   .nav-item.active,
   .nav-item.active:hover {
-    background: var(--nav-active-bg);
+    background: transparent;
     color: var(--accent-fg);
-    box-shadow: 0 3px 10px -2px var(--accent-ring);
+    font-weight: 500;
   }
 
   .nav-item.active svg {
     opacity: 1;
     color: var(--accent-fg);
+  }
+
+  .nav-item.active svg .ico-fill {
+    opacity: 0.28;
   }
 
   /* 右侧主内容区 */
@@ -227,14 +278,14 @@
 
   .search-input {
     width: 100%;
-    height: 30px;
-    padding: 0 26px 0 30px;
-    border-radius: 8px;
-    border: 1px solid transparent;
+    height: 31px;
+    padding: 0 26px 0 31px;
+    border-radius: 999px;
+    border: 1px solid var(--border-divider);
     background: var(--bg-input-muted);
     font-size: 12.5px;
     color: var(--text-primary);
-    transition: background 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+    transition: background 160ms ease, border-color 160ms ease, box-shadow 180ms ease;
   }
 
   .search-input::placeholder {
@@ -244,6 +295,7 @@
   .search-input:focus {
     background: var(--bg-input);
     border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
   }
 
   .search-clear {
@@ -270,9 +322,9 @@
 
   /* 试打开关胶囊 */
   .pill-btn {
-    height: 30px;
-    padding: 0 11px;
-    border-radius: 8px;
+    height: 31px;
+    padding: 0 12px;
+    border-radius: 999px;
     border: 1px solid var(--border-control);
     background: var(--bg-card);
     color: var(--text-primary);
@@ -282,7 +334,11 @@
     align-items: center;
     gap: 5px;
     cursor: pointer;
-    transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+    transition: background 140ms ease, border-color 140ms ease, color 140ms ease, transform 130ms var(--ease-out);
+  }
+
+  .pill-btn:active {
+    transform: scale(0.955);
   }
 
   .pill-btn:hover {
@@ -560,7 +616,7 @@
     height: 18px;
     padding: 0 6px;
     border-radius: 999px;
-    font-size: 10px;
+    font-size: 11px;
     font-weight: 600;
     letter-spacing: 0.05em;
     text-transform: uppercase;

@@ -1,54 +1,74 @@
-//! 桐家输入法 · Win11 现代圆角纯色悬浮工具栏
-//! - 全程 WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW（绝不抢走宿主应用输入焦点）
-//! - Win11 原生圆角 + 纯色实底 + 柔和边框 + 5 色主题/深浅模式实时联动
-//! - 布局：桐家官方 Logo(拖动/菜单) ｜ 语音 · 输入板 · 剪贴板 · 设置 ｜ 中/英
-//! - 始终保持清晰不淡化；支持任意位置左键自由拖动并持久化坐标、右键弹出托盘菜单
+//! 桐家输入法 · Win11 现代 12dp 精致圆角白瓷悬浮工具栏
+//! - 全程 WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW（绝不抢焦点）
+//! - 32bpp 预乘 Alpha (PARGB) 多层物理柔影 + 12dp 精致圆角矩形 + 1px 受光内棱 + DirectWrite 锐利绘字
+//! - 布局：桐家品牌标(拖动/菜单) ｜ 语音 · 输入板 · 剪贴板 · 设置 ｜ 中/英
+//! - 60fps 丝滑微交互：悬停柔底滑移跟随、点击弹性微缩放与品牌色瞬时波纹回弹、录音态呼吸脉冲（静止 0% CPU）
 
-use crate::{finish_opaque_frame, argb, dp, rgb, to_wide, Theme};
+use crate::{argb, dp, dpf, rgb, to_wide, Theme};
+use std::cell::RefCell;
 use std::ptr::{null, null_mut};
 use std::sync::{Arc, Mutex, OnceLock};
-use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows_sys::Win32::Graphics::Dwm::{
-    DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWA_BORDER_COLOR,
-    DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
+use std::time::Instant;
+use windows::core::PCWSTR as WinPcwstr;
+use windows::Win32::Foundation::RECT as WinRect;
+use windows::Win32::Graphics::Direct2D::Common::{
+    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_RECT_F,
 };
+use windows::Win32::Graphics::Direct2D::{
+    D2D1CreateFactory, ID2D1DCRenderTarget, ID2D1Factory, D2D1_DRAW_TEXT_OPTIONS_NONE,
+    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT, D2D1_RENDER_TARGET_PROPERTIES,
+    D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1_RENDER_TARGET_USAGE_NONE,
+    D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+};
+use windows::Win32::Graphics::DirectWrite::{
+    DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
+    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+    DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP,
+};
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use windows::Win32::Graphics::Gdi::HDC as WinHdc;
+use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateDIBSection, CreateFontW,
-    DeleteDC, DeleteObject, DrawTextW, EndPaint, GdiFlush, GetMonitorInfoW, InvalidateRect,
-    MonitorFromPoint, MonitorFromWindow, SelectObject, SetBkMode, SetTextColor, BITMAPINFO,
-    BITMAPINFOHEADER, BI_RGB, CLEARTYPE_QUALITY, DIB_RGB_COLORS, DT_CENTER, DT_NOPREFIX,
-    DT_SINGLELINE, DT_VCENTER, FW_BOLD, HFONT, MONITORINFO, MONITOR_DEFAULTTONEAREST,
-    MONITOR_DEFAULTTOPRIMARY, PAINTSTRUCT, SRCCOPY, TRANSPARENT,
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, GetDC,
+    GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, ReleaseDC, SelectObject, AC_SRC_ALPHA,
+    BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS, HDC, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY,
 };
 use windows_sys::Win32::Graphics::GdiPlus::{
     FillModeAlternate, GdipAddPathArc, GdipAddPathBezier, GdipAddPathLine, GdipClosePathFigure,
-    GdipCreateFromHDC, GdipCreatePath, GdipCreatePen1, GdipCreateSolidFill, GdipDeleteBrush,
-    GdipDeleteGraphics, GdipDeletePath, GdipDeletePen, GdipDrawArc, GdipDrawEllipse, GdipDrawLine,
-    GdipDrawPath, GdipFillPath, GdipSetPenEndCap, GdipSetPenLineJoin, GdipSetPenStartCap,
-    GdipSetSmoothingMode, GdipStartPathFigure, GpBrush, GpGraphics, GpPath, GpPen, GpSolidFill,
-    LineCapRound, LineJoinRound, SmoothingModeAntiAlias, UnitPixel,
+    GdipCreateBitmapFromScan0, GdipCreatePath, GdipCreatePen1, GdipCreateSolidFill,
+    GdipDeleteBrush, GdipDeleteGraphics, GdipDeletePath, GdipDeletePen, GdipDisposeImage,
+    GdipDrawArc, GdipDrawEllipse, GdipDrawLine, GdipDrawPath, GdipFillEllipse, GdipFillPath,
+    GdipGetImageGraphicsContext, GdipSetPenEndCap, GdipSetPenLineJoin, GdipSetPenStartCap,
+    GdipSetSmoothingMode, GdipStartPathFigure, GpBitmap, GpBrush, GpGraphics, GpImage, GpPath,
+    GpPen, GpSolidFill, LineCapRound, LineJoinRound, SmoothingModeAntiAlias, UnitPixel,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::UI::Controls::MARGINS;
 use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, GetClientRect, GetCursorPos, GetWindowRect, LoadCursorW,
-    PostMessageW, RegisterClassW, SetCursor, SetWindowPos, ShowWindow, CS_HREDRAW, CS_VREDRAW,
-    HWND_TOPMOST, IDC_ARROW, IDC_HAND, IDC_SIZEALL, MA_NOACTIVATE, SWP_FRAMECHANGED,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, WM_APP,
-    WM_CAPTURECHANGED, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
-    WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WNDCLASSW, WS_CLIPSIBLINGS,
+    CreateWindowExW, DefWindowProcW, GetCursorPos, KillTimer, LoadCursorW, PostMessageW,
+    RegisterClassW, SetCursor, SetTimer, SetWindowPos, ShowWindow, UpdateLayeredWindow, CS_HREDRAW,
+    CS_VREDRAW, HWND_TOPMOST, IDC_ARROW, IDC_HAND, IDC_SIZEALL, MA_NOACTIVATE, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA, WM_APP, WM_CAPTURECHANGED,
+    WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_RBUTTONDOWN,
+    WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WNDCLASSW, WS_CLIPSIBLINGS, WS_EX_LAYERED,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
-const DWMWCP_ROUND: u32 = 2;
-const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
-const DWMSBT_NONE: u32 = 1;
+const PIXEL_FORMAT_32BPP_PARGB: i32 = 0x000E_200B;
+const AC_SRC_OVER_U8: u8 = 0;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const WM_APP_SYNC_TOOLBAR: u32 = WM_APP + 31;
+const TIMER_ANIM_ID: usize = 331;
+
+/// 柔和多层投影外边距（dp）
+const SHADOW_PAD_X_DP: f32 = 14.0;
+const SHADOW_PAD_TOP_DP: f32 = 10.0;
+const SHADOW_PAD_BOTTOM_DP: f32 = 16.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum ToolbarAction {
@@ -86,6 +106,7 @@ impl Default for ToolbarState {
 #[derive(Clone, Copy)]
 struct BtnSlot {
     action: ToolbarAction,
+    /// 可见卡片内部局部坐标（不含外围阴影边距）
     rect: RECT,
 }
 
@@ -99,19 +120,34 @@ struct ToolbarRuntime {
     shown: bool,
     positioned: bool,
     dpi: u32,
-    win_w: i32,
-    win_h: i32,
+    /// 可见卡片尺寸（不含阴影）
+    card_w: i32,
+    card_h: i32,
+    /// 外围透明阴影边距（像素）；默认 0 以便无窗口单测直接按局部坐标命中
+    pad_x: i32,
+    pad_top: i32,
+    pad_bottom: i32,
+    /// 可见卡片左上角屏幕坐标（不含阴影）
+    card_screen_x: i32,
+    card_screen_y: i32,
     slots: Vec<BtnSlot>,
     sep_xs: Vec<f32>,
     hover_idx: Option<usize>,
     press_idx: Option<usize>,
+    /// 悬停柔底平滑动效状态（局部坐标 X / 宽 / 透明度）
+    hover_pill_x: f32,
+    hover_pill_w: f32,
+    hover_pill_alpha: f32,
+    /// 点击弹性波纹光晕反馈（槽位索引 + 触发时刻）
+    pulse_slot: Option<(usize, Instant)>,
+    /// 录音呼吸动画基准时刻
+    rec_started: Option<Instant>,
+    anim_running: bool,
     lbtn_down: bool,
     dragging: bool,
     drag_start_pt: POINT,
-    drag_start_rect: RECT,
-    last_dwm_light: Option<bool>,
-    last_dwm_border: Option<COLORREF>,
-    dwm_backdrop_ready: bool,
+    drag_start_card_x: i32,
+    drag_start_card_y: i32,
     on_action: Option<ActionCallback>,
     on_pos_saved: Option<PosSavedCallback>,
 }
@@ -125,24 +161,28 @@ impl Default for ToolbarRuntime {
             shown: false,
             positioned: false,
             dpi: 96,
-            win_w: 204,
-            win_h: 36,
+            card_w: 220,
+            card_h: 38,
+            pad_x: 0,
+            pad_top: 0,
+            pad_bottom: 0,
+            card_screen_x: 0,
+            card_screen_y: 0,
             slots: Vec::new(),
             sep_xs: Vec::new(),
             hover_idx: None,
             press_idx: None,
+            hover_pill_x: 0.0,
+            hover_pill_w: 30.0,
+            hover_pill_alpha: 0.0,
+            pulse_slot: None,
+            rec_started: None,
+            anim_running: false,
             lbtn_down: false,
             dragging: false,
             drag_start_pt: POINT { x: 0, y: 0 },
-            drag_start_rect: RECT {
-                left: 0,
-                top: 0,
-                right: 0,
-                bottom: 0,
-            },
-            last_dwm_light: None,
-            last_dwm_border: None,
-            dwm_backdrop_ready: false,
+            drag_start_card_x: 0,
+            drag_start_card_y: 0,
             on_action: None,
             on_pos_saved: None,
         }
@@ -155,12 +195,129 @@ fn rt() -> &'static Mutex<ToolbarRuntime> {
     TOOLBAR_RT.get_or_init(|| Mutex::new(ToolbarRuntime::default()))
 }
 
+struct ToolbarD2dRenderer {
+    _d2d_factory: ID2D1Factory,
+    dc_target: ID2D1DCRenderTarget,
+    dw_factory: IDWriteFactory,
+    dpi: u32,
+    f_mode: IDWriteTextFormat,
+}
+
+thread_local! {
+    static TOOLBAR_D2D: RefCell<Option<ToolbarD2dRenderer>> = const { RefCell::new(None) };
+}
+
+impl ToolbarD2dRenderer {
+    unsafe fn make_mode_fmt(dw: &IDWriteFactory, dpi: u32) -> Option<IDWriteTextFormat> {
+        let face = to_wide("Microsoft YaHei UI");
+        let locale = to_wide("zh-CN");
+        let fmt = dw
+            .CreateTextFormat(
+                WinPcwstr(face.as_ptr()),
+                None,
+                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                dpf(12.6, dpi).max(9.0),
+                WinPcwstr(locale.as_ptr()),
+            )
+            .ok()?;
+        let _ = fmt.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+        let _ = fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        let _ = fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        Some(fmt)
+    }
+
+    unsafe fn create(dpi: u32) -> Option<Self> {
+        let d2d_factory: ID2D1Factory =
+            D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None).ok()?;
+        let props = D2D1_RENDER_TARGET_PROPERTIES {
+            r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
+            dpiX: 96.0,
+            dpiY: 96.0,
+            usage: D2D1_RENDER_TARGET_USAGE_NONE,
+            minLevel: D2D1_FEATURE_LEVEL_DEFAULT,
+        };
+        let dc_target = d2d_factory.CreateDCRenderTarget(&props).ok()?;
+        let dw_factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).ok()?;
+        let f_mode = Self::make_mode_fmt(&dw_factory, dpi)?;
+        Some(Self {
+            _d2d_factory: d2d_factory,
+            dc_target,
+            dw_factory,
+            dpi,
+            f_mode,
+        })
+    }
+
+    unsafe fn draw_mode_text(
+        &mut self,
+        mem_dc: HDC,
+        w: i32,
+        h: i32,
+        dpi: u32,
+        text: &str,
+        rc: D2D_RECT_F,
+        color: COLORREF,
+    ) -> bool {
+        if self.dpi != dpi {
+            if let Some(f) = Self::make_mode_fmt(&self.dw_factory, dpi) {
+                self.f_mode = f;
+                self.dpi = dpi;
+            }
+        }
+        let sub_rc = WinRect {
+            left: 0,
+            top: 0,
+            right: w,
+            bottom: h,
+        };
+        if self
+            .dc_target
+            .BindDC(WinHdc(mem_dc as *mut _), &sub_rc)
+            .is_err()
+        {
+            return false;
+        }
+        self.dc_target.BeginDraw();
+        self.dc_target
+            .SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+        let r = (color & 0xFF) as f32 / 255.0;
+        let g = ((color >> 8) & 0xFF) as f32 / 255.0;
+        let b = ((color >> 16) & 0xFF) as f32 / 255.0;
+        if let Ok(brush) = self
+            .dc_target
+            .CreateSolidColorBrush(&D2D1_COLOR_F { r, g, b, a: 1.0 }, None)
+        {
+            let wide: Vec<u16> = text.encode_utf16().collect();
+            self.dc_target.DrawText(
+                &wide,
+                &self.f_mode,
+                &rc,
+                &brush,
+                D2D1_DRAW_TEXT_OPTIONS_NONE,
+                DWRITE_MEASURING_MODE_NATURAL,
+            );
+        }
+        self.dc_target.EndDraw(None, None).is_ok()
+    }
+}
+
 #[inline]
 fn argb_to_colorref(c: u32) -> COLORREF {
     let r = ((c >> 16) & 0xFF) as u8;
     let g = ((c >> 8) & 0xFF) as u8;
     let b = (c & 0xFF) as u8;
     rgb(r, g, b)
+}
+
+#[inline]
+fn with_alpha(c: u32, alpha: u8) -> u32 {
+    (c & 0x00FF_FFFF) | ((alpha as u32) << 24)
 }
 
 #[inline]
@@ -173,13 +330,51 @@ fn blend_argb(base: u32, over: u32, t: f32) -> u32 {
     argb(255, r, g, b)
 }
 
+unsafe fn with_pargb_graphics(
+    bits: *mut u8,
+    w: i32,
+    h: i32,
+    f: impl FnOnce(*mut GpGraphics),
+) {
+    if bits.is_null() || w <= 0 || h <= 0 {
+        return;
+    }
+    let mut bmp: *mut GpBitmap = null_mut();
+    if GdipCreateBitmapFromScan0(w, h, w * 4, PIXEL_FORMAT_32BPP_PARGB, bits, &mut bmp) != 0
+        || bmp.is_null()
+    {
+        return;
+    }
+    let mut g: *mut GpGraphics = null_mut();
+    if GdipGetImageGraphicsContext(bmp as *mut GpImage, &mut g) == 0 && !g.is_null() {
+        GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
+        f(g);
+        GdipDeleteGraphics(g);
+    }
+    GdipDisposeImage(bmp as *mut GpImage);
+}
+
+/// 返回悬浮工具栏当前可见卡片在屏幕上的物理矩形（不含阴影透明边距），供弹出菜单精准对齐
+pub(crate) fn current_toolbar_content_rect() -> Option<RECT> {
+    let g = rt().lock().unwrap();
+    if !g.shown || !g.positioned {
+        return None;
+    }
+    Some(RECT {
+        left: g.card_screen_x,
+        top: g.card_screen_y,
+        right: g.card_screen_x + g.card_w,
+        bottom: g.card_screen_y + g.card_h,
+    })
+}
+
 /// 必须在主 UI 线程初始化一次，创建悬浮工具栏窗口
 pub(crate) unsafe fn init_toolbar_window(
     on_action: ActionCallback,
     on_pos_saved: PosSavedCallback,
 ) {
     let hinst = GetModuleHandleW(null());
-    let cls = to_wide("TongjiaFloatingToolbarV2");
+    let cls = to_wide("TongjiaFloatingToolbarV3");
     let wc = WNDCLASSW {
         style: CS_HREDRAW | CS_VREDRAW,
         lpfnWndProc: Some(toolbar_wnd_proc),
@@ -195,42 +390,20 @@ pub(crate) unsafe fn init_toolbar_window(
     RegisterClassW(&wc);
 
     let hwnd = CreateWindowExW(
-        WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+        WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
         cls.as_ptr(),
         to_wide("TongjiaToolbar").as_ptr(),
         WS_POPUP | WS_CLIPSIBLINGS,
         0,
         0,
-        204,
-        36,
+        248,
+        64,
         null_mut(),
         null_mut(),
         hinst,
         null_mut(),
     );
     if !hwnd.is_null() {
-        let pref = DWMWCP_ROUND;
-        let _ = DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_WINDOW_CORNER_PREFERENCE as u32,
-            &pref as *const u32 as *const _,
-            std::mem::size_of::<u32>() as u32,
-        );
-        let margins = MARGINS {
-            cxLeftWidth: -1,
-            cxRightWidth: -1,
-            cyTopHeight: -1,
-            cyBottomHeight: -1,
-        };
-        let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
-        let backdrop = DWMSBT_NONE;
-        let _ = DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_SYSTEMBACKDROP_TYPE,
-            &backdrop as *const u32 as *const _,
-            std::mem::size_of::<u32>() as u32,
-        );
-
         let mut g = rt().lock().unwrap();
         g.hwnd = hwnd as isize;
         g.on_action = Some(on_action);
@@ -253,14 +426,14 @@ pub(crate) fn sync_toolbar(state: ToolbarState) {
     }
 }
 
-/// 极简 6 槽布局：桐家官方 Logo ｜ 语音 · 输入板 · 剪贴板 · 设置 ｜ 中/英
+/// 精致 6 槽布局：桐家官方 Logo ｜ 语音 · 输入板 · 剪贴板 · 设置 ｜ 中/英
 fn compute_layout(dpi: u32) -> (i32, i32, Vec<BtnSlot>, Vec<f32>) {
     let pad_x = dp(5, dpi);
     let pad_y = dp(4, dpi);
-    let btn_h = dp(28, dpi);
-    let btn_w = dp(28, dpi);
-    let logo_w = dp(28, dpi);
-    let mode_w = dp(30, dpi);
+    let btn_h = dp(30, dpi);
+    let btn_w = dp(30, dpi);
+    let logo_w = dp(30, dpi);
+    let mode_w = dp(32, dpi);
     let gap = dp(2, dpi);
     let sep_w = dp(9, dpi);
 
@@ -270,7 +443,7 @@ fn compute_layout(dpi: u32) -> (i32, i32, Vec<BtnSlot>, Vec<f32>) {
     let mut slots = Vec::with_capacity(6);
     let mut sep_xs = Vec::with_capacity(2);
 
-    // 0. 桐家官方 Logo（左键拖动 / 单击或右键呼出菜单）
+    // 0. 桐家品牌标（左键拖动 / 单击或右键在上下对齐弹出菜单）
     slots.push(BtnSlot {
         action: ToolbarAction::OpenMenu,
         rect: RECT {
@@ -315,7 +488,7 @@ fn compute_layout(dpi: u32) -> (i32, i32, Vec<BtnSlot>, Vec<f32>) {
     sep_xs.push(x as f32 + sep_w as f32 * 0.5);
     x += sep_w;
 
-    // 5. 中 / 英（置于末尾，只显示「中」或「英」）
+    // 5. 中 / 英状态块
     slots.push(BtnSlot {
         action: ToolbarAction::ToggleChinese,
         rect: RECT {
@@ -327,9 +500,9 @@ fn compute_layout(dpi: u32) -> (i32, i32, Vec<BtnSlot>, Vec<f32>) {
     });
     x += mode_w;
 
-    let win_w = x + pad_x;
-    let win_h = pad_y * 2 + btn_h;
-    (win_w, win_h, slots, sep_xs)
+    let card_w = x + pad_x;
+    let card_h = pad_y * 2 + btn_h;
+    (card_w, card_h, slots, sep_xs)
 }
 
 unsafe fn monitor_work_and_dpi(pt: Option<POINT>, hwnd: HWND) -> (RECT, u32) {
@@ -362,14 +535,14 @@ unsafe fn monitor_work_and_dpi(pt: Option<POINT>, hwnd: HWND) -> (RECT, u32) {
             left: 0,
             top: 0,
             right: 1920,
-            bottom: 1040,
+            bottom: 1032,
         }
     };
     (work, dpi)
 }
 
-unsafe fn clamp_to_work(x: i32, y: i32, w: i32, h: i32, work: RECT, dpi: u32) -> (i32, i32) {
-    let margin = dp(8, dpi);
+fn clamp_to_work(x: i32, y: i32, w: i32, h: i32, work: RECT, dpi: u32) -> (i32, i32) {
+    let margin = dp(10, dpi);
     let min_x = work.left + margin;
     let max_x = (work.right - w - margin).max(min_x);
     let min_y = work.top + margin;
@@ -377,49 +550,18 @@ unsafe fn clamp_to_work(x: i32, y: i32, w: i32, h: i32, work: RECT, dpi: u32) ->
     (x.clamp(min_x, max_x), y.clamp(min_y, max_y))
 }
 
-unsafe fn sync_toolbar_dwm(hwnd: HWND, light: bool, border_col: COLORREF, kick_frame: bool) {
-    let border = if light {
-        rgb(206, 206, 220)
-    } else {
-        border_col
+unsafe fn ensure_anim_timer(hwnd: HWND) {
+    let should_start = {
+        let mut g = rt().lock().unwrap();
+        if !g.anim_running && g.shown {
+            g.anim_running = true;
+            true
+        } else {
+            false
+        }
     };
-    let _ = DwmSetWindowAttribute(
-        hwnd,
-        DWMWA_BORDER_COLOR as u32,
-        &border as *const COLORREF as *const _,
-        std::mem::size_of::<COLORREF>() as u32,
-    );
-    let margins = MARGINS {
-        cxLeftWidth: -1,
-        cxRightWidth: -1,
-        cyTopHeight: -1,
-        cyBottomHeight: -1,
-    };
-    let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
-    let dark_flag: i32 = if light { 0 } else { 1 };
-    let _ = DwmSetWindowAttribute(
-        hwnd,
-        DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
-        &dark_flag as *const i32 as *const _,
-        std::mem::size_of::<i32>() as u32,
-    );
-    let backdrop = DWMSBT_NONE;
-    let _ = DwmSetWindowAttribute(
-        hwnd,
-        DWMWA_SYSTEMBACKDROP_TYPE,
-        &backdrop as *const u32 as *const _,
-        std::mem::size_of::<u32>() as u32,
-    );
-    if kick_frame {
-        let _ = SetWindowPos(
-            hwnd,
-            null_mut(),
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-        );
+    if should_start {
+        SetTimer(hwnd, TIMER_ANIM_ID, 16, None);
     }
 }
 
@@ -433,12 +575,17 @@ unsafe fn apply_pending_state(hwnd: HWND) {
     };
 
     if !next.visible {
+        KillTimer(hwnd, TIMER_ANIM_ID);
         {
             let mut g = rt().lock().unwrap();
             g.state = next;
             g.shown = false;
             g.hover_idx = None;
             g.press_idx = None;
+            g.hover_pill_alpha = 0.0;
+            g.pulse_slot = None;
+            g.rec_started = None;
+            g.anim_running = false;
             g.lbtn_down = false;
             g.dragging = false;
         }
@@ -446,95 +593,88 @@ unsafe fn apply_pending_state(hwnd: HWND) {
         return;
     }
 
-    let (need_show, need_position, cur_rect) = {
+    let (need_show, need_position, cur_x, cur_y, cur_w, cur_h) = {
         let g = rt().lock().unwrap();
         if g.shown && g.positioned && g.state == next {
             return;
         }
-        let mut wr: RECT = std::mem::zeroed();
-        GetWindowRect(hwnd, &mut wr);
-        (!g.shown, !g.positioned, wr)
+        (
+            !g.shown,
+            !g.positioned,
+            g.card_screen_x,
+            g.card_screen_y,
+            g.card_w,
+            g.card_h,
+        )
     };
 
     let probe_pt = if need_position {
         next.saved_pos.map(|(x, y)| POINT { x, y })
     } else {
         Some(POINT {
-            x: (cur_rect.left + cur_rect.right) / 2,
-            y: (cur_rect.top + cur_rect.bottom) / 2,
+            x: cur_x + cur_w / 2,
+            y: cur_y + cur_h / 2,
         })
     };
     let (work, dpi) = monitor_work_and_dpi(probe_pt, hwnd);
-    let (win_w, win_h, slots, sep_xs) = compute_layout(dpi);
+    let (card_w, card_h, slots, sep_xs) = compute_layout(dpi);
 
     let (pos_x, pos_y) = if need_position {
         let (rx, ry) = next.saved_pos.unwrap_or_else(|| {
-            // 默认停靠主屏右下角任务栏上方，错开底部居中语音浮岛
-            let dx = work.right - win_w - dp(20, dpi);
-            let dy = work.bottom - win_h - dp(54, dpi);
+            // 默认停靠主屏右下角任务栏上方 18dp，视觉稳重且错开底部居中语音浮岛
+            let dx = work.right - card_w - dp(20, dpi);
+            let dy = work.bottom - card_h - dp(18, dpi);
             (dx, dy)
         });
-        clamp_to_work(rx, ry, win_w, win_h, work, dpi)
+        clamp_to_work(rx, ry, card_w, card_h, work, dpi)
     } else {
-        clamp_to_work(cur_rect.left, cur_rect.top, win_w, win_h, work, dpi)
+        clamp_to_work(cur_x, cur_y, card_w, card_h, work, dpi)
     };
 
-    let theme = Theme::for_accent(next.accent, next.light);
-    let (need_dwm_sync, kick_acrylic, size_or_pos_changed, visual_changed) = {
-        let mut g = rt().lock().unwrap();
-        let kick = !g.dwm_backdrop_ready || g.last_dwm_light != Some(next.light) || need_show;
-        let dwm_chg = kick || g.last_dwm_border != Some(theme.dwm_border);
-        let sp_chg =
-            need_position || need_show || g.win_w != win_w || g.win_h != win_h || g.dpi != dpi;
-        let vis_chg = g.state != next || sp_chg;
+    let pad_x = dpf(SHADOW_PAD_X_DP, dpi).ceil() as i32;
+    let pad_top = dpf(SHADOW_PAD_TOP_DP, dpi).ceil() as i32;
+    let pad_bottom = dpf(SHADOW_PAD_BOTTOM_DP, dpi).ceil() as i32;
 
+    let need_rec_anim = {
+        let mut g = rt().lock().unwrap();
+        let was_rec = g.state.voice_recording;
+        if next.voice_recording && !was_rec {
+            g.rec_started = Some(Instant::now());
+        } else if !next.voice_recording {
+            g.rec_started = None;
+        }
         g.state = next.clone();
         g.dpi = dpi;
-        g.win_w = win_w;
-        g.win_h = win_h;
+        g.card_w = card_w;
+        g.card_h = card_h;
+        g.pad_x = pad_x;
+        g.pad_top = pad_top;
+        g.pad_bottom = pad_bottom;
+        g.card_screen_x = pos_x;
+        g.card_screen_y = pos_y;
         g.slots = slots;
         g.sep_xs = sep_xs;
         g.positioned = true;
         g.shown = true;
-        g.last_dwm_light = Some(next.light);
-        g.last_dwm_border = Some(theme.dwm_border);
-        g.dwm_backdrop_ready = true;
-        (dwm_chg, kick, sp_chg, vis_chg)
+        next.voice_recording
     };
 
-    if size_or_pos_changed {
-        let mut flags = SWP_NOACTIVATE;
-        if need_show {
-            flags |= SWP_SHOWWINDOW;
-        }
-        SetWindowPos(hwnd, HWND_TOPMOST, pos_x, pos_y, win_w, win_h, flags);
+    render_layered_toolbar(hwnd);
+    if need_show {
+        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        );
     }
-    if need_dwm_sync {
-        sync_toolbar_dwm(hwnd, next.light, theme.dwm_border, kick_acrylic);
+    if need_rec_anim {
+        ensure_anim_timer(hwnd);
     }
-    if visual_changed {
-        InvalidateRect(hwnd, null(), 0);
-    }
-}
-
-unsafe fn make_font(px: i32, weight: i32) -> HFONT {
-    let face = to_wide("Microsoft YaHei UI");
-    CreateFontW(
-        -px,
-        0,
-        0,
-        0,
-        weight,
-        0,
-        0,
-        0,
-        1,
-        0,
-        0,
-        CLEARTYPE_QUALITY as u32,
-        0,
-        face.as_ptr(),
-    )
 }
 
 unsafe fn make_round_rect_path(x: f32, y: f32, w: f32, h: f32, r: f32) -> *mut GpPath {
@@ -581,13 +721,34 @@ unsafe fn stroke_round_rect(
     GdipDeletePath(path);
 }
 
-/// 严格按官方 `TONGJIA_LOGO_SVG` (viewBox 0 0 128 128) 三次贝塞尔路径绘制桐家品牌 Logo
-unsafe fn draw_tongjia_logo(g: *mut GpGraphics, cx: f32, cy: f32, box_sz: f32, theme: &Theme) {
+unsafe fn fill_dot(g: *mut GpGraphics, cx: f32, cy: f32, r: f32, color: u32) {
+    let mut brush: *mut GpSolidFill = null_mut();
+    GdipCreateSolidFill(color, &mut brush);
+    GdipFillEllipse(g, brush as *mut GpBrush, cx - r, cy - r, r * 2.0, r * 2.0);
+    GdipDeleteBrush(brush as *mut GpBrush);
+}
+
+/// 严格按官方 `TONGJIA_LOGO_SVG` (viewBox 0 0 128 128) 三次贝塞尔路径绘制桐家品牌微方标（7dp 圆角）
+unsafe fn draw_tongjia_logo(
+    g: *mut GpGraphics,
+    cx: f32,
+    cy: f32,
+    box_sz: f32,
+    accent: u8,
+    light: bool,
+    theme: &Theme,
+) {
     let bx = cx - box_sz * 0.5;
     let by = cy - box_sz * 0.5;
-    fill_round_rect(g, bx, by, box_sz, box_sz, box_sz * 0.28, theme.brand);
+    let r_logo = box_sz * 0.31;
+    fill_round_rect(g, bx, by, box_sz, box_sz, r_logo, theme.brand);
 
-    // 留出与设置页图标一致的内边距（viewBox 128 -> 内部缩放 0.78）
+    // 顶部微高光棱让品牌标更有温润立体质感
+    let mut hpen: *mut GpPen = null_mut();
+    GdipCreatePen1(argb(72, 255, 255, 255), 0.9, UnitPixel, &mut hpen);
+    stroke_round_rect(g, hpen, bx + 0.5, by + 0.5, box_sz - 1.0, box_sz - 1.0, r_logo);
+    GdipDeletePen(hpen);
+
     let inner = box_sz * 0.78;
     let ox = cx - inner * 0.5;
     let oy = cy - inner * 0.5;
@@ -598,7 +759,6 @@ unsafe fn draw_tongjia_logo(g: *mut GpGraphics, cx: f32, cy: f32, box_sz: f32, t
     let mut path: *mut GpPath = null_mut();
     GdipCreatePath(FillModeAlternate, &mut path);
 
-    // Path 1: 左侧圆润折笔主干 (M21 33 H62 C71.5 33 78 39.5 78 49 V95 ...)
     GdipStartPathFigure(path);
     GdipAddPathLine(path, px(21.0), py(33.0), px(62.0), py(33.0));
     GdipAddPathBezier(
@@ -648,7 +808,6 @@ unsafe fn draw_tongjia_logo(g: *mut GpGraphics, cx: f32, cy: f32, box_sz: f32, t
     );
     GdipClosePathFigure(path);
 
-    // Path 2: 右侧桐叶嫩芽 (M83 68 C78 58 83.5 39 102 31 ...)
     GdipStartPathFigure(path);
     GdipAddPathBezier(
         path,
@@ -680,14 +839,24 @@ unsafe fn draw_tongjia_logo(g: *mut GpGraphics, cx: f32, cy: f32, box_sz: f32, t
     );
     GdipClosePathFigure(path);
 
+    // 浅粉主题使用深玫红字标，其余主题保持纯白
+    let fg = if accent == 1 {
+        if light {
+            argb(255, 118, 34, 64)
+        } else {
+            argb(255, 58, 17, 33)
+        }
+    } else {
+        argb(255, 255, 255, 255)
+    };
     let mut brush: *mut GpSolidFill = null_mut();
-    GdipCreateSolidFill(argb(255, 255, 255, 255), &mut brush);
+    GdipCreateSolidFill(fg, &mut brush);
     GdipFillPath(g, brush as *mut GpBrush, path);
     GdipDeleteBrush(brush as *mut GpBrush);
     GdipDeletePath(path);
 }
 
-/// 绘制工具组 14dp 精致圆端线框图标
+/// 绘制工具组 15dp 清晰深墨圆端线框图标（输入板与设置页/菜单 100% 统一为圆角输入面板）
 unsafe fn draw_tool_icon(
     g: *mut GpGraphics,
     action: ToolbarAction,
@@ -697,7 +866,7 @@ unsafe fn draw_tool_icon(
     color: u32,
 ) {
     let mut pen: *mut GpPen = null_mut();
-    let stroke = (s * 0.105).clamp(1.25, 1.85);
+    let stroke = (s * 0.122).clamp(1.45, 2.05);
     GdipCreatePen1(color, stroke, UnitPixel, &mut pen);
     GdipSetPenStartCap(pen, LineCapRound);
     GdipSetPenEndCap(pen, LineCapRound);
@@ -714,17 +883,13 @@ unsafe fn draw_tool_icon(
             GdipDrawLine(g, pen, cx - s * 0.16, cy + s * 0.39, cx + s * 0.16, cy + s * 0.39);
         }
         ToolbarAction::InputPanel => {
-            let cell = s * 0.30;
-            let gap = s * 0.12;
-            let r = s * 0.09;
-            let x0 = cx - cell - gap * 0.5;
-            let x1 = cx + gap * 0.5;
-            let y0 = cy - cell - gap * 0.5;
-            let y1 = cy + gap * 0.5;
-            stroke_round_rect(g, pen, x0, y0, cell, cell, r);
-            stroke_round_rect(g, pen, x1, y0, cell, cell, r);
-            stroke_round_rect(g, pen, x0, y1, cell, cell, r);
-            stroke_round_rect(g, pen, x1, y1, cell, cell, r);
+            // 统一「输入板」图标：圆角输入面板 + 上方短语横条 + 下方短条与右侧符号微点（替换原四宫格）
+            let w = s * 0.80;
+            let h = s * 0.72;
+            stroke_round_rect(g, pen, cx - w * 0.5, cy - h * 0.5, w, h, s * 0.16);
+            GdipDrawLine(g, pen, cx - s * 0.21, cy - s * 0.12, cx + s * 0.21, cy - s * 0.12);
+            GdipDrawLine(g, pen, cx - s * 0.21, cy + s * 0.12, cx + s * 0.02, cy + s * 0.12);
+            fill_dot(g, cx + s * 0.18, cy + s * 0.12, (s * 0.08).max(1.15), color);
         }
         ToolbarAction::Clipboard => {
             let w = s * 0.64;
@@ -741,7 +906,7 @@ unsafe fn draw_tool_icon(
             let y2 = cy + s * 0.18;
             let k1 = cx - s * 0.12;
             let k2 = cx + s * 0.14;
-            let kr = s * 0.135;
+            let kr = s * 0.138;
             GdipDrawLine(g, pen, cx - s * 0.36, y1, k1 - kr, y1);
             GdipDrawLine(g, pen, k1 + kr, y1, cx + s * 0.36, y1);
             GdipDrawEllipse(g, pen, k1 - kr, y1 - kr, kr * 2.0, kr * 2.0);
@@ -755,208 +920,488 @@ unsafe fn draw_tool_icon(
     GdipDeletePen(pen);
 }
 
-unsafe fn paint_toolbar(hwnd: HWND) {
-    let mut ps: PAINTSTRUCT = std::mem::zeroed();
-    let hdc = BeginPaint(hwnd, &mut ps);
-    let mut rc: RECT = std::mem::zeroed();
-    GetClientRect(hwnd, &mut rc);
-    let w = (rc.right - rc.left).max(1);
-    let h = (rc.bottom - rc.top).max(1);
+unsafe fn tick_animation(hwnd: HWND) {
+    let keep_going = {
+        let mut g = rt().lock().unwrap();
+        if !g.shown {
+            g.anim_running = false;
+            false
+        } else {
+            let mut active = false;
+            // 1. 悬停柔底平滑动效
+            if let Some(hidx) = g.hover_idx {
+                if let Some(slot) = g.slots.get(hidx).copied() {
+                    let tx = slot.rect.left as f32;
+                    let tw = (slot.rect.right - slot.rect.left) as f32;
+                    if g.hover_pill_alpha < 0.04 {
+                        g.hover_pill_x = tx;
+                        g.hover_pill_w = tw;
+                    } else {
+                        let dx = tx - g.hover_pill_x;
+                        let dw = tw - g.hover_pill_w;
+                        if dx.abs() > 0.3 {
+                            g.hover_pill_x += dx * 0.36;
+                            active = true;
+                        } else {
+                            g.hover_pill_x = tx;
+                        }
+                        if dw.abs() > 0.3 {
+                            g.hover_pill_w += dw * 0.36;
+                            active = true;
+                        } else {
+                            g.hover_pill_w = tw;
+                        }
+                    }
+                    let da = 1.0 - g.hover_pill_alpha;
+                    if da.abs() > 0.02 {
+                        g.hover_pill_alpha += da * 0.34;
+                        active = true;
+                    } else {
+                        g.hover_pill_alpha = 1.0;
+                    }
+                }
+            } else if g.hover_pill_alpha > 0.02 {
+                g.hover_pill_alpha *= 0.68;
+                active = true;
+            } else {
+                g.hover_pill_alpha = 0.0;
+            }
 
-    let (dpi, state, slots, sep_xs, hover_idx, press_idx) = {
+            // 2. 点击波纹回弹动效（220ms）
+            if let Some((_, t0)) = g.pulse_slot {
+                if t0.elapsed().as_secs_f32() < 0.22 {
+                    active = true;
+                } else {
+                    g.pulse_slot = None;
+                }
+            }
+
+            // 3. 录音呼吸脉冲
+            if g.state.voice_recording {
+                active = true;
+            }
+
+            g.anim_running = active;
+            active
+        }
+    };
+
+    render_layered_toolbar(hwnd);
+    if !keep_going {
+        KillTimer(hwnd, TIMER_ANIM_ID);
+    }
+}
+
+unsafe fn render_layered_toolbar(hwnd: HWND) {
+    let (
+        dpi,
+        state,
+        card_w,
+        card_h,
+        pad_x,
+        pad_top,
+        pad_bottom,
+        card_screen_x,
+        card_screen_y,
+        slots,
+        sep_xs,
+        hover_idx,
+        press_idx,
+        hover_pill_x,
+        hover_pill_w,
+        hover_pill_alpha,
+        pulse_info,
+        rec_phase,
+    ) = {
         let g = rt().lock().unwrap();
+        if !g.shown {
+            return;
+        }
+        let pulse = g.pulse_slot.and_then(|(idx, t0)| {
+            let p = t0.elapsed().as_secs_f32() / 0.22;
+            if p < 1.0 {
+                Some((idx, p.clamp(0.0, 1.0)))
+            } else {
+                None
+            }
+        });
+        let rphase = g
+            .rec_started
+            .map(|t0| (t0.elapsed().as_secs_f32() * 3.8).sin() * 0.5 + 0.5)
+            .unwrap_or(0.0);
         (
             g.dpi.max(96),
             g.state.clone(),
+            g.card_w,
+            g.card_h,
+            g.pad_x,
+            g.pad_top,
+            g.pad_bottom,
+            g.card_screen_x,
+            g.card_screen_y,
             g.slots.clone(),
             g.sep_xs.clone(),
             g.hover_idx,
             g.press_idx,
+            g.hover_pill_x,
+            g.hover_pill_w,
+            g.hover_pill_alpha,
+            pulse,
+            rphase,
         )
     };
+
+    let win_w = (card_w + pad_x * 2).max(1);
+    let win_h = (card_h + pad_top + pad_bottom).max(1);
     let theme = Theme::for_accent(state.accent, state.light);
 
-    let mem_dc = CreateCompatibleDC(hdc);
+    let screen_dc = GetDC(null_mut());
+    let mem_dc = CreateCompatibleDC(screen_dc);
     let mut dib_bits: *mut std::ffi::c_void = null_mut();
     let mut bmi: BITMAPINFO = std::mem::zeroed();
     bmi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
-    bmi.bmiHeader.biWidth = w;
-    bmi.bmiHeader.biHeight = -h;
+    bmi.bmiHeader.biWidth = win_w;
+    bmi.bmiHeader.biHeight = -win_h;
     bmi.bmiHeader.biPlanes = 1;
     bmi.bmiHeader.biBitCount = 32;
     bmi.bmiHeader.biCompression = BI_RGB;
     let dib = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut dib_bits, null_mut(), 0);
-    let bmp = if !dib.is_null() {
-        dib
-    } else {
-        CreateCompatibleBitmap(hdc, w, h)
-    };
-    let old_bmp = SelectObject(mem_dc, bmp as _);
-
-    let mut gp: *mut GpGraphics = null_mut();
-    GdipCreateFromHDC(mem_dc, &mut gp);
-    GdipSetSmoothingMode(gp, SmoothingModeAntiAlias);
-
-    // 1. 毛玻璃基准底面
-    fill_round_rect(gp, 0.0, 0.0, w as f32, h as f32, 0.5, theme.surface);
-
-    // 2. 分组极细竖向分隔线
-    let sep_top = dp(10, dpi) as f32;
-    let sep_bot = (h - dp(10, dpi)) as f32;
-    for sx in sep_xs {
-        let mut spen: *mut GpPen = null_mut();
-        GdipCreatePen1(theme.hairline, 1.0, UnitPixel, &mut spen);
-        GdipDrawLine(gp, spen, sx, sep_top, sx, sep_bot);
-        GdipDeletePen(spen);
+    if dib.is_null() || dib_bits.is_null() {
+        DeleteDC(mem_dc);
+        ReleaseDC(null_mut(), screen_dc);
+        return;
     }
+    std::ptr::write_bytes(dib_bits as *mut u8, 0, (win_w * win_h * 4) as usize);
+    let old_bmp = SelectObject(mem_dc, dib as _);
 
-    let f_mode = make_font(dp(13, dpi), FW_BOLD as i32);
-    SetBkMode(mem_dc, TRANSPARENT as i32);
+    let ox = pad_x as f32;
+    let oy = pad_top as f32;
+    let cw = card_w as f32;
+    let ch = card_h as f32;
+    // 12dp 精致圆角矩形（不椭圆，与候选窗和菜单同源）
+    let r_card = dpf(12.0, dpi);
+    let r_btn = dpf(8.0, dpi);
+    let icon_sz_base = dpf(14.8, dpi);
+    let logo_sz_base = dpf(22.0, dpi);
 
-    let r_btn = (dp(7, dpi) as f32) + 0.5;
-    let icon_sz = dp(14, dpi) as f32;
-    let logo_sz = dp(21, dpi) as f32;
+    // 清晰深黑图标墨色（响应用户要求：更黑更清楚）
+    let icon_ink = if state.light {
+        argb(255, 36, 39, 54)
+    } else {
+        argb(255, 228, 230, 242)
+    };
     let soft_active_bg = if state.light {
         blend_argb(theme.surface, theme.brand, 0.14)
     } else {
         blend_argb(theme.surface, theme.brand, 0.25)
     };
+    let en_idle_bg = if state.light {
+        argb(255, 241, 242, 248)
+    } else {
+        argb(255, 45, 46, 62)
+    };
     let press_bg = if state.light {
-        blend_argb(theme.surface, theme.brand, 0.22)
+        blend_argb(theme.surface, theme.brand, 0.21)
     } else {
         blend_argb(theme.surface, theme.brand, 0.34)
     };
     let brand_text_col = argb_to_colorref(theme.brand_strong);
+    let en_text_col = if state.light {
+        rgb(36, 39, 54)
+    } else {
+        rgb(232, 234, 245)
+    };
 
-    // 3. 渲染全部按钮槽位
-    for (idx, slot) in slots.iter().enumerate() {
-        let r = slot.rect;
-        let rw = (r.right - r.left) as f32;
-        let rh = (r.bottom - r.top) as f32;
-        let cx = (r.left + r.right) as f32 * 0.5;
-        let cy = (r.top + r.bottom) as f32 * 0.5;
-        let is_hover = hover_idx == Some(idx);
-        let is_press = press_idx == Some(idx);
+    let mut mode_draw: Option<(&'static str, D2D_RECT_F, COLORREF)> = None;
 
-        match slot.action {
-            ToolbarAction::OpenMenu => {
-                if is_press {
-                    fill_round_rect(gp, r.left as f32, r.top as f32, rw, rh, r_btn, press_bg);
-                } else if is_hover {
-                    fill_round_rect(gp, r.left as f32, r.top as f32, rw, rh, r_btn, theme.hover_bg);
+    with_pargb_graphics(dib_bits as *mut u8, win_w, win_h, |gp| {
+        // 1. 多层柔和物理浮影
+        let shadow_rgb = if state.light { (18u8, 20u8, 38u8) } else { (0u8, 0u8, 0u8) };
+        let layers: [(f32, f32, u8); 4] = if state.light {
+            [
+                (8.5, 7.5, 10),
+                (5.0, 4.5, 14),
+                (2.5, 2.2, 16),
+                (0.8, 1.0, 18),
+            ]
+        } else {
+            [
+                (9.5, 8.0, 26),
+                (5.5, 4.8, 34),
+                (2.6, 2.4, 42),
+                (0.9, 1.0, 46),
+            ]
+        };
+        for (spread_dp, dy_dp, a) in layers {
+            let sp = dpf(spread_dp, dpi);
+            let dy = dpf(dy_dp, dpi);
+            fill_round_rect(
+                gp,
+                ox - sp,
+                oy + dy - sp * 0.65,
+                cw + sp * 2.0,
+                ch + sp * 1.65,
+                r_card + sp * 0.68,
+                argb(a, shadow_rgb.0, shadow_rgb.1, shadow_rgb.2),
+            );
+        }
+
+        // 2. 白瓷 / 深烟紫主底面（全不透明，保证文字锐利）
+        fill_round_rect(gp, ox, oy, cw, ch, r_card, theme.surface);
+
+        // 3. 1px 细腻外接触环 + 顶部受光内棱
+        let outer_ring = if state.light {
+            argb(26, 22, 24, 42)
+        } else {
+            argb(32, 255, 255, 255)
+        };
+        let mut rpen: *mut GpPen = null_mut();
+        GdipCreatePen1(outer_ring, 1.0, UnitPixel, &mut rpen);
+        stroke_round_rect(gp, rpen, ox + 0.5, oy + 0.5, cw - 1.0, ch - 1.0, r_card);
+        GdipDeletePen(rpen);
+
+        let top_highlight = if state.light {
+            argb(235, 255, 255, 255)
+        } else {
+            argb(30, 255, 255, 255)
+        };
+        let mut hpen: *mut GpPen = null_mut();
+        GdipCreatePen1(top_highlight, 1.0, UnitPixel, &mut hpen);
+        GdipDrawLine(gp, hpen, ox + r_card, oy + 1.2, ox + cw - r_card, oy + 1.2);
+        GdipDeletePen(hpen);
+
+        // 4. 分组极细竖向分隔线
+        let sep_top = oy + dp(10, dpi) as f32;
+        let sep_bot = oy + ch - dp(10, dpi) as f32;
+        for &sx in &sep_xs {
+            let mut spen: *mut GpPen = null_mut();
+            GdipCreatePen1(theme.hairline, 1.0, UnitPixel, &mut spen);
+            GdipDrawLine(gp, spen, ox + sx, sep_top, ox + sx, sep_bot);
+            GdipDeletePen(spen);
+        }
+
+        // 5. 平滑滑移的悬停柔色背板（在各槽位间弹性跟随）
+        if hover_pill_alpha > 0.02 && press_idx.is_none() {
+            let hcol = with_alpha(theme.hover_bg, (hover_pill_alpha.clamp(0.0, 1.0) * 255.0) as u8);
+            let py = oy + dp(4, dpi) as f32;
+            let ph = dp(30, dpi) as f32;
+            fill_round_rect(gp, ox + hover_pill_x, py, hover_pill_w, ph, r_btn, hcol);
+        }
+
+        // 6. 渲染全部按钮槽位（含按压微缩放 + 点击弹性波纹光晕 + 录音呼吸脉冲）
+        for (idx, slot) in slots.iter().enumerate() {
+            let rx = ox + slot.rect.left as f32;
+            let ry = oy + slot.rect.top as f32;
+            let rw = (slot.rect.right - slot.rect.left) as f32;
+            let rh = (slot.rect.bottom - slot.rect.top) as f32;
+            let cx = rx + rw * 0.5;
+            let cy = ry + rh * 0.5;
+            let is_hover = hover_idx == Some(idx);
+            let is_press = press_idx == Some(idx);
+
+            // 点击回弹脉冲进度（0..1）
+            let pulse_p = pulse_info.and_then(|(pi, p)| if pi == idx { Some(p) } else { None });
+            let scale = if is_press {
+                0.90
+            } else if let Some(p) = pulse_p {
+                // 0 -> 0.45 轻微过冲 1.08，随后回落 1.0
+                if p < 0.45 {
+                    0.94 + (p / 0.45) * 0.14
+                } else {
+                    1.08 - ((p - 0.45) / 0.55) * 0.08
                 }
-                draw_tongjia_logo(gp, cx, cy, logo_sz, &theme);
+            } else {
+                1.0
+            };
+
+            if is_press {
+                fill_round_rect(gp, rx, ry, rw, rh, r_btn, press_bg);
             }
-            ToolbarAction::Voice => {
-                let recording = state.voice_recording;
-                if recording {
-                    fill_round_rect(gp, r.left as f32, r.top as f32, rw, rh, r_btn, theme.brand);
-                } else if is_press {
-                    fill_round_rect(gp, r.left as f32, r.top as f32, rw, rh, r_btn, press_bg);
-                } else if is_hover {
-                    fill_round_rect(gp, r.left as f32, r.top as f32, rw, rh, r_btn, theme.hover_bg);
-                }
-                let icol = if recording {
-                    argb(255, 255, 255, 255)
-                } else if is_hover {
-                    theme.brand_strong
-                } else {
-                    theme.text_dim_argb
-                };
-                draw_tool_icon(gp, ToolbarAction::Voice, cx, cy, icon_sz, icol);
-            }
-            ToolbarAction::InputPanel | ToolbarAction::Clipboard | ToolbarAction::Settings => {
-                if is_press {
-                    fill_round_rect(gp, r.left as f32, r.top as f32, rw, rh, r_btn, press_bg);
-                } else if is_hover {
-                    fill_round_rect(gp, r.left as f32, r.top as f32, rw, rh, r_btn, theme.hover_bg);
-                }
-                let icol = if is_hover {
-                    theme.brand_strong
-                } else {
-                    theme.text_dim_argb
-                };
-                draw_tool_icon(gp, slot.action, cx, cy, icon_sz, icol);
-            }
-            ToolbarAction::ToggleChinese => {
-                let is_cn = state.chinese;
-                let bg = if is_press {
-                    Some(press_bg)
-                } else if is_hover {
-                    Some(theme.hover_bg)
-                } else if is_cn {
-                    Some(soft_active_bg)
-                } else {
-                    None
-                };
-                if let Some(c) = bg {
-                    fill_round_rect(gp, r.left as f32, r.top as f32, rw, rh, r_btn, c);
-                }
-                let text = if is_cn { "中" } else { "英" };
-                let tcol = if is_cn || is_hover {
-                    brand_text_col
-                } else {
-                    theme.text
-                };
-                let old_f = SelectObject(mem_dc, f_mode as _);
-                SetTextColor(mem_dc, tcol);
-                let mut tr = r;
-                let mut tw: Vec<u16> = text.encode_utf16().collect();
-                DrawTextW(
-                    mem_dc,
-                    tw.as_mut_ptr(),
-                    tw.len() as i32,
-                    &mut tr,
-                    DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+
+            // 点击瞬时品牌色扩散微环（干净利落的交互确认感）
+            if let Some(p) = pulse_p {
+                let fade = (1.0 - p).powi(2);
+                let fill_a = (fade * if state.light { 54.0 } else { 72.0 }).round() as u8;
+                fill_round_rect(gp, rx, ry, rw, rh, r_btn, with_alpha(theme.brand, fill_a));
+                let expand = p * dpf(2.8, dpi);
+                let ring_a = (fade * 145.0).round() as u8;
+                let mut ppen: *mut GpPen = null_mut();
+                GdipCreatePen1(with_alpha(theme.brand, ring_a), 1.2, UnitPixel, &mut ppen);
+                stroke_round_rect(
+                    gp,
+                    ppen,
+                    rx - expand,
+                    ry - expand,
+                    rw + expand * 2.0,
+                    rh + expand * 2.0,
+                    r_btn + expand * 0.6,
                 );
-                SelectObject(mem_dc, old_f);
+                GdipDeletePen(ppen);
+            }
+
+            match slot.action {
+                ToolbarAction::OpenMenu => {
+                    draw_tongjia_logo(
+                        gp,
+                        cx,
+                        cy,
+                        logo_sz_base * scale,
+                        state.accent,
+                        state.light,
+                        &theme,
+                    );
+                }
+                ToolbarAction::Voice => {
+                    let recording = state.voice_recording;
+                    if recording {
+                        // 录音态柔和呼吸外晕 + 实心主题圆角底
+                        let halo_a = (38.0 + rec_phase * 48.0).round() as u8;
+                        let exp = dpf(1.5 + rec_phase * 1.6, dpi);
+                        fill_round_rect(
+                            gp,
+                            rx - exp,
+                            ry - exp,
+                            rw + exp * 2.0,
+                            rh + exp * 2.0,
+                            r_btn + exp * 0.5,
+                            with_alpha(theme.brand, halo_a),
+                        );
+                        fill_round_rect(gp, rx, ry, rw, rh, r_btn, theme.brand);
+                    }
+                    let icol = if recording {
+                        if state.accent == 1 {
+                            argb(255, 118, 34, 64)
+                        } else {
+                            argb(255, 255, 255, 255)
+                        }
+                    } else if is_hover || pulse_p.is_some() {
+                        theme.brand_strong
+                    } else {
+                        icon_ink
+                    };
+                    draw_tool_icon(gp, ToolbarAction::Voice, cx, cy, icon_sz_base * scale, icol);
+                }
+                ToolbarAction::InputPanel | ToolbarAction::Clipboard | ToolbarAction::Settings => {
+                    let icol = if is_hover || pulse_p.is_some() {
+                        theme.brand_strong
+                    } else {
+                        icon_ink
+                    };
+                    draw_tool_icon(gp, slot.action, cx, cy, icon_sz_base * scale, icol);
+                }
+                ToolbarAction::ToggleChinese => {
+                    let is_cn = state.chinese;
+                    let inset = if is_press { dpf(1.2, dpi) } else { 0.0 };
+                    let bg = if is_press {
+                        press_bg
+                    } else if is_cn {
+                        soft_active_bg
+                    } else {
+                        en_idle_bg
+                    };
+                    fill_round_rect(
+                        gp,
+                        rx + inset,
+                        ry + inset,
+                        rw - inset * 2.0,
+                        rh - inset * 2.0,
+                        r_btn,
+                        bg,
+                    );
+                    if !is_cn {
+                        let mut bpen: *mut GpPen = null_mut();
+                        GdipCreatePen1(theme.hairline, 1.0, UnitPixel, &mut bpen);
+                        stroke_round_rect(
+                            gp,
+                            bpen,
+                            rx + inset + 0.5,
+                            ry + inset + 0.5,
+                            (rw - inset * 2.0 - 1.0).max(1.0),
+                            (rh - inset * 2.0 - 1.0).max(1.0),
+                            r_btn,
+                        );
+                        GdipDeletePen(bpen);
+                    }
+                    let text = if is_cn { "中" } else { "英" };
+                    let tcol = if is_cn || is_hover {
+                        brand_text_col
+                    } else {
+                        en_text_col
+                    };
+                    mode_draw = Some((
+                        text,
+                        D2D_RECT_F {
+                            left: rx,
+                            top: ry,
+                            right: rx + rw,
+                            bottom: ry + rh,
+                        },
+                        tcol,
+                    ));
+                }
             }
         }
-    }
+    });
 
-    // 4. 柔和内缘细描边（纯色模式，无毛玻璃白框）
-    if w > 8 && h > 8 {
-        let mut rim_pen: *mut GpPen = null_mut();
-        GdipCreatePen1(theme.hairline, 1.0, UnitPixel, &mut rim_pen);
-        stroke_round_rect(
-            gp,
-            rim_pen,
-            0.5,
-            0.5,
-            (w - 1) as f32,
-            (h - 1) as f32,
-            (dp(7, dpi) as f32) + 0.5,
-        );
-        GdipDeletePen(rim_pen);
-    }
-
-    DeleteObject(f_mode as _);
-    GdipDeleteGraphics(gp);
-
-    // 5. 纯色实底（全像素 Alpha=0xFF，ClearType 文字与图标 100% 锐利）
     GdiFlush();
-    if !dib_bits.is_null() {
-        finish_opaque_frame(dib_bits as *mut u32, w, h, None);
+    if let Some((text, rc, col)) = mode_draw {
+        let _ = TOOLBAR_D2D.with(|cell| {
+            let mut slot = cell.borrow_mut();
+            if slot.is_none() {
+                *slot = ToolbarD2dRenderer::create(dpi);
+            }
+            slot.as_mut()
+                .is_some_and(|r| r.draw_mode_text(mem_dc, win_w, win_h, dpi, text, rc, col))
+        });
+        GdiFlush();
     }
 
-    BitBlt(hdc, 0, 0, w, h, mem_dc, 0, 0, SRCCOPY);
+    let dst = POINT {
+        x: card_screen_x - pad_x,
+        y: card_screen_y - pad_top,
+    };
+    let size = SIZE {
+        cx: win_w,
+        cy: win_h,
+    };
+    let src = POINT { x: 0, y: 0 };
+    let blend = BLENDFUNCTION {
+        BlendOp: AC_SRC_OVER_U8,
+        BlendFlags: 0,
+        SourceConstantAlpha: 255,
+        AlphaFormat: AC_SRC_ALPHA as u8,
+    };
+    UpdateLayeredWindow(
+        hwnd,
+        screen_dc,
+        &dst,
+        &size,
+        mem_dc,
+        &src,
+        0,
+        &blend,
+        ULW_ALPHA,
+    );
+
     SelectObject(mem_dc, old_bmp);
-    DeleteObject(bmp as _);
+    DeleteObject(dib as _);
     DeleteDC(mem_dc);
-    EndPaint(hwnd, &ps);
+    ReleaseDC(null_mut(), screen_dc);
 }
 
-fn hit_test_slot(x: i32, y: i32) -> Option<usize> {
+fn hit_test_slot(client_x: i32, client_y: i32) -> Option<usize> {
     let g = rt().lock().unwrap();
-    hit_test_slot_locked(&g, x, y)
+    hit_test_slot_locked(&g, client_x, client_y)
 }
 
-fn hit_test_slot_locked(g: &ToolbarRuntime, x: i32, y: i32) -> Option<usize> {
+fn hit_test_slot_locked(g: &ToolbarRuntime, client_x: i32, client_y: i32) -> Option<usize> {
+    let lx = client_x - g.pad_x;
+    let ly = client_y - g.pad_top;
     for (idx, slot) in g.slots.iter().enumerate() {
-        if x >= slot.rect.left
-            && x <= slot.rect.right
-            && y >= slot.rect.top
-            && y <= slot.rect.bottom
+        if lx >= slot.rect.left
+            && lx <= slot.rect.right
+            && ly >= slot.rect.top
+            && ly <= slot.rect.bottom
         {
             return Some(idx);
         }
@@ -975,6 +1420,12 @@ unsafe extern "system" fn toolbar_wnd_proc(
         WM_ERASEBKGND => 1,
         WM_APP_SYNC_TOOLBAR => {
             apply_pending_state(hwnd);
+            0
+        }
+        WM_TIMER => {
+            if wparam == TIMER_ANIM_ID {
+                tick_animation(hwnd);
+            }
             0
         }
         WM_SETCURSOR => {
@@ -996,9 +1447,15 @@ unsafe extern "system" fn toolbar_wnd_proc(
             let x = (lparam & 0xFFFF) as i16 as i32;
             let y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
 
-            let (is_pressed, start_pt, start_rect, was_dragging) = {
+            let (is_pressed, start_pt, start_cx, start_cy, was_dragging) = {
                 let g = rt().lock().unwrap();
-                (g.lbtn_down || g.dragging, g.drag_start_pt, g.drag_start_rect, g.dragging)
+                (
+                    g.lbtn_down || g.dragging,
+                    g.drag_start_pt,
+                    g.drag_start_card_x,
+                    g.drag_start_card_y,
+                    g.dragging,
+                )
             };
 
             let mut tme = TRACKMOUSEEVENT {
@@ -1016,61 +1473,82 @@ unsafe extern "system" fn toolbar_wnd_proc(
                 let dy = pt.y - start_pt.y;
                 if was_dragging || dx.abs() >= 4 || dy.abs() >= 4 {
                     let (work, dpi) = monitor_work_and_dpi(Some(pt), hwnd);
-                    let (win_w, win_h, slots, sep_xs) = compute_layout(dpi);
-                    let (nx, ny) = clamp_to_work(
-                        start_rect.left + dx,
-                        start_rect.top + dy,
-                        win_w,
-                        win_h,
-                        work,
-                        dpi,
-                    );
+                    let (card_w, card_h, slots, sep_xs) = compute_layout(dpi);
+                    let (nx, ny) =
+                        clamp_to_work(start_cx + dx, start_cy + dy, card_w, card_h, work, dpi);
+                    let pad_x = dpf(SHADOW_PAD_X_DP, dpi).ceil() as i32;
+                    let pad_top = dpf(SHADOW_PAD_TOP_DP, dpi).ceil() as i32;
+                    let pad_bottom = dpf(SHADOW_PAD_BOTTOM_DP, dpi).ceil() as i32;
                     let dpi_changed = {
                         let mut g = rt().lock().unwrap();
                         let chg = g.dpi != dpi;
                         g.dragging = true;
                         g.hover_idx = None;
+                        g.hover_pill_alpha = 0.0;
                         g.dpi = dpi;
-                        g.win_w = win_w;
-                        g.win_h = win_h;
+                        g.card_w = card_w;
+                        g.card_h = card_h;
+                        g.pad_x = pad_x;
+                        g.pad_top = pad_top;
+                        g.pad_bottom = pad_bottom;
+                        g.card_screen_x = nx;
+                        g.card_screen_y = ny;
                         g.slots = slots;
                         g.sep_xs = sep_xs;
                         chg
                     };
-                    let flags = if dpi_changed {
-                        SWP_NOZORDER | SWP_NOACTIVATE
-                    } else {
-                        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
-                    };
-                    SetWindowPos(hwnd, null_mut(), nx, ny, win_w, win_h, flags);
                     if dpi_changed || !was_dragging {
-                        InvalidateRect(hwnd, null(), 0);
+                        render_layered_toolbar(hwnd);
+                    } else {
+                        SetWindowPos(
+                            hwnd,
+                            null_mut(),
+                            nx - pad_x,
+                            ny - pad_top,
+                            0,
+                            0,
+                            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                        );
                     }
                     return 0;
                 }
             }
 
             let hit = hit_test_slot(x, y);
-            let changed = {
+            let (changed, need_anim) = {
                 let mut g = rt().lock().unwrap();
                 let c = g.hover_idx != hit;
                 g.hover_idx = hit;
-                c
+                if let Some(hidx) = hit {
+                    if let Some(slot) = g.slots.get(hidx).copied() {
+                        if g.hover_pill_alpha < 0.04 {
+                            g.hover_pill_x = slot.rect.left as f32;
+                            g.hover_pill_w = (slot.rect.right - slot.rect.left) as f32;
+                        }
+                    }
+                }
+                (c, c || g.hover_pill_alpha > 0.02)
             };
+            if need_anim {
+                ensure_anim_timer(hwnd);
+            }
             if changed {
-                InvalidateRect(hwnd, null(), 0);
+                render_layered_toolbar(hwnd);
             }
             0
         }
         WM_MOUSELEAVE => {
-            let changed = {
+            let (changed, need_anim) = {
                 let mut g = rt().lock().unwrap();
                 let c = g.hover_idx.is_some();
                 g.hover_idx = None;
-                c
+                (c, c || g.hover_pill_alpha > 0.02)
             };
+            if need_anim {
+                ensure_anim_timer(hwnd);
+            }
             if changed {
-                InvalidateRect(hwnd, null(), 0);
+                render_layered_toolbar(hwnd);
             }
             0
         }
@@ -1078,9 +1556,7 @@ unsafe extern "system" fn toolbar_wnd_proc(
             let x = (lparam & 0xFFFF) as i16 as i32;
             let y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
             let mut pt: POINT = std::mem::zeroed();
-            let mut wr: RECT = std::mem::zeroed();
             GetCursorPos(&mut pt);
-            GetWindowRect(hwnd, &mut wr);
             let hit = hit_test_slot(x, y);
             {
                 let mut g = rt().lock().unwrap();
@@ -1088,10 +1564,11 @@ unsafe extern "system" fn toolbar_wnd_proc(
                 g.lbtn_down = true;
                 g.dragging = false;
                 g.drag_start_pt = pt;
-                g.drag_start_rect = wr;
+                g.drag_start_card_x = g.card_screen_x;
+                g.drag_start_card_y = g.card_screen_y;
             }
             SetCapture(hwnd);
-            InvalidateRect(hwnd, null(), 0);
+            render_layered_toolbar(hwnd);
             0
         }
         WM_LBUTTONUP => {
@@ -1099,35 +1576,46 @@ unsafe extern "system" fn toolbar_wnd_proc(
             let y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
 
             // 必须先取出并清空点击/拖拽状态，再调用 ReleaseCapture()！
-            // 否则 ReleaseCapture() 同步派发 WM_CAPTURECHANGED 会把 press_idx 与 dragging 清空导致点击彻底失效。
-            let (was_dragging, action_opt, on_action, on_pos_saved) = {
+            // 否则 ReleaseCapture() 同步派发 WM_CAPTURECHANGED 会把 press_idx 与 dragging 清空导致点击失效。
+            let (was_dragging, chosen_idx, action_opt, saved_pos, on_action, on_pos_saved) = {
                 let mut g = rt().lock().unwrap();
                 let wd = g.dragging;
                 let pidx = g.press_idx.take();
                 g.lbtn_down = false;
                 g.dragging = false;
-                let act = if !wd {
+                let chosen = if !wd {
                     let up_hit = hit_test_slot_locked(&g, x, y);
-                    let chosen = match (pidx, up_hit) {
+                    match (pidx, up_hit) {
                         (Some(a), Some(b)) if a == b => Some(a),
                         (None, Some(b)) => Some(b),
                         _ => None,
-                    };
-                    chosen.and_then(|i| g.slots.get(i)).map(|s| s.action)
+                    }
                 } else {
                     None
                 };
-                (wd, act, g.on_action.clone(), g.on_pos_saved.clone())
+                if let Some(ci) = chosen {
+                    g.pulse_slot = Some((ci, Instant::now()));
+                }
+                let act = chosen.and_then(|i| g.slots.get(i)).map(|s| s.action);
+                (
+                    wd,
+                    chosen,
+                    act,
+                    (g.card_screen_x, g.card_screen_y),
+                    g.on_action.clone(),
+                    g.on_pos_saved.clone(),
+                )
             };
 
             let _ = ReleaseCapture();
-            InvalidateRect(hwnd, null(), 0);
+            if chosen_idx.is_some() {
+                ensure_anim_timer(hwnd);
+            }
+            render_layered_toolbar(hwnd);
 
             if was_dragging {
-                let mut wr: RECT = std::mem::zeroed();
-                GetWindowRect(hwnd, &mut wr);
                 if let Some(cb) = on_pos_saved {
-                    cb(wr.left, wr.top);
+                    cb(saved_pos.0, saved_pos.1);
                 }
             } else if let (Some(action), Some(cb)) = (action_opt, on_action) {
                 let mut pt: POINT = std::mem::zeroed();
@@ -1149,7 +1637,7 @@ unsafe extern "system" fn toolbar_wnd_proc(
                 }
             };
             if need_repaint {
-                InvalidateRect(hwnd, null(), 0);
+                render_layered_toolbar(hwnd);
             }
             0
         }
@@ -1161,10 +1649,6 @@ unsafe extern "system" fn toolbar_wnd_proc(
                 GetCursorPos(&mut pt);
                 f(ToolbarAction::OpenMenu, pt.x, pt.y);
             }
-            0
-        }
-        WM_PAINT => {
-            paint_toolbar(hwnd);
             0
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
@@ -1197,7 +1681,7 @@ mod tests {
         let fired_cb = Arc::clone(&fired);
         unsafe {
             let hinst = GetModuleHandleW(null());
-            let cls = to_wide("TongjiaToolbarClickTestV1");
+            let cls = to_wide("TongjiaToolbarClickTestV2");
             let wc = WNDCLASSW {
                 style: 0,
                 lpfnWndProc: Some(toolbar_wnd_proc),
@@ -1218,8 +1702,8 @@ mod tests {
                 WS_POPUP,
                 0,
                 0,
-                220,
-                36,
+                240,
+                40,
                 null_mut(),
                 null_mut(),
                 hinst,
@@ -1229,18 +1713,22 @@ mod tests {
 
             let prev_slots;
             let prev_cb;
+            let prev_pad_x;
+            let prev_pad_top;
             {
                 let mut g = rt().lock().unwrap();
                 prev_slots = std::mem::replace(&mut g.slots, slots.clone());
+                prev_pad_x = std::mem::replace(&mut g.pad_x, 14);
+                prev_pad_top = std::mem::replace(&mut g.pad_top, 10);
                 prev_cb = g.on_action.replace(Arc::new(move |act, _, _| {
                     fired_cb.lock().unwrap().push(act);
                 }));
             }
 
-            // 模拟点击每一个按钮（WM_LBUTTONDOWN -> SetCapture -> WM_LBUTTONUP -> ReleaseCapture）
+            // 模拟点击每一个按钮（含透明阴影边距偏移）
             for slot in &slots {
-                let cx = (slot.rect.left + slot.rect.right) / 2;
-                let cy = (slot.rect.top + slot.rect.bottom) / 2;
+                let cx = (slot.rect.left + slot.rect.right) / 2 + 14;
+                let cy = (slot.rect.top + slot.rect.bottom) / 2 + 10;
                 let lp = ((cy as u32 & 0xFFFF) << 16 | (cx as u32 & 0xFFFF)) as isize;
                 toolbar_wnd_proc(hwnd, WM_LBUTTONDOWN, 0, lp);
                 toolbar_wnd_proc(hwnd, WM_LBUTTONUP, 0, lp);
@@ -1249,6 +1737,8 @@ mod tests {
             {
                 let mut g = rt().lock().unwrap();
                 g.slots = prev_slots;
+                g.pad_x = prev_pad_x;
+                g.pad_top = prev_pad_top;
                 g.on_action = prev_cb;
             }
             DestroyWindow(hwnd);

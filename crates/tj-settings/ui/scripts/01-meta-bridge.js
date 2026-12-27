@@ -4,42 +4,42 @@
     {
       id: 'input',
       label: '键盘输入',
-      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M6.5 9.5h.01M10.2 9.5h.01M13.8 9.5h.01M17.5 9.5h.01M8 14h8"/></svg>'
+      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect class="ico-fill" x="2.5" y="5" width="19" height="14" rx="3" fill="currentColor" stroke="none"/><rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="M6.5 9.5h.01M10.2 9.5h.01M13.8 9.5h.01M17.5 9.5h.01M7.5 14h9"/></svg>'
     },
     {
       id: 'voice',
       label: '语音输入',
-      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0"/><path d="M12 18v3"/><path d="M9 21h6"/></svg>'
+      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect class="ico-fill" x="8.8" y="3" width="6.4" height="11" rx="3.2" fill="currentColor" stroke="none"/><rect x="8.8" y="3" width="6.4" height="11" rx="3.2"/><path d="M5.5 11.2a6.5 6.5 0 0 0 13 0"/><path d="M12 17.8V21"/><path d="M9 21h6"/></svg>'
     },
     {
       id: 'ai',
       label: 'AI',
-      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2z"/></svg>'
+      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path class="ico-fill" d="M11.5 3.2l1.85 4.95 4.95 1.85-4.95 1.85-1.85 4.95-1.85-4.95L4.7 10l4.95-1.85L11.5 3.2z" fill="currentColor" stroke="none"/><path d="M11.5 3.2l1.85 4.95 4.95 1.85-4.95 1.85-1.85 4.95-1.85-4.95L4.7 10l4.95-1.85L11.5 3.2z"/><path d="M18.4 15.2l.75 2.05 2.05.75-2.05.75-.75 2.05-.75-2.05-2.05-.75 2.05-.75.75-2.05z" fill="currentColor"/></svg>'
     },
     {
       id: 'snippets',
       label: '输入板',
-      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4" width="17" height="16" rx="3"/><path d="M7 9h10M7 13.5h6M15.5 13.5h1.5"/></svg>'
+      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect class="ico-fill" x="3.2" y="4.2" width="17.6" height="15.6" rx="3.2" fill="currentColor" stroke="none"/><rect x="3.2" y="4.2" width="17.6" height="15.6" rx="3.2"/><path d="M7.2 9.6h9.6M7.2 14.4h5.4"/><circle cx="16.2" cy="14.4" r="1.25" fill="currentColor" stroke="none"/></svg>'
     },
     {
       id: 'appearance',
       label: '外观',
-      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 0 0 17V3.5z" fill="currentColor" opacity="0.18"/><path d="M12 3.5v17"/></svg>'
+      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path class="ico-fill" d="M12 3.5a8.5 8.5 0 0 0 0 17V3.5z" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17"/><path d="M12 7.5l3.5 3.5M12 12l4.2 4.2"/></svg>'
     },
     {
       id: 'dict',
       label: '个人中心',
-      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>'
+      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle class="ico-fill" cx="12" cy="8.2" r="3.8" fill="currentColor" stroke="none"/><circle cx="12" cy="8.2" r="3.8"/><path class="ico-fill" d="M5 19.6a7 7 0 0 1 14 0H5z" fill="currentColor" stroke="none"/><path d="M5 19.6a7 7 0 0 1 14 0"/></svg>'
     },
     {
       id: 'shortcuts',
       label: '快捷键',
-      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3H6a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3V6a3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 3 3 0 0 0-3-3z"/></svg>'
+      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect class="ico-fill" x="8.8" y="8.8" width="6.4" height="6.4" rx="1" fill="currentColor" stroke="none"/><path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3H6a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3V6a3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 3 3 0 0 0-3-3z"/></svg>'
     },
     {
       id: 'updates',
       label: '更新和反馈',
-      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4.5M12 8.2h.01"/></svg>'
+      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle class="ico-fill" cx="12" cy="12" r="8.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="8.6"/><path d="M12 15.8v-4.2"/><circle cx="12" cy="8.2" r="0.95" fill="currentColor" stroke="none"/></svg>'
     }
   ];
 

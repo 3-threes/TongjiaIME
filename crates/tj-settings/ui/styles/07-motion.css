@@ -15,7 +15,81 @@
     transition: background 0.18s var(--ease-out), color 0.18s var(--ease-out), transform 0.14s var(--ease-out);
   }
   .nav-item:active {
-    transform: scale(0.98);
+    transform: scale(0.975);
+  }
+
+  /* 侧栏图标点击专属弹簧微动效（点击任意导航项即刻有物理反馈） */
+  @keyframes navPopTap {
+    0% { transform: scale(1); }
+    35% { transform: translateY(1.8px) scale(0.88); }
+    72% { transform: translateY(-1.2px) scale(1.14); }
+    100% { transform: none; }
+  }
+  @keyframes navPopBounce {
+    0% { transform: scale(1); }
+    38% { transform: translateY(-2.4px) scale(1.16, 0.92); }
+    70% { transform: translateY(0.8px) scale(0.95, 1.08); }
+    100% { transform: none; }
+  }
+  @keyframes navPopSparkle {
+    0% { transform: rotate(0deg) scale(1); }
+    45% { transform: rotate(24deg) scale(1.22); }
+    78% { transform: rotate(-6deg) scale(0.96); }
+    100% { transform: none; }
+  }
+  @keyframes navPopTilt {
+    0% { transform: scale(1) rotate(0deg); }
+    40% { transform: scale(1.14) rotate(-8deg); }
+    74% { transform: scale(0.97) rotate(4deg); }
+    100% { transform: none; }
+  }
+  @keyframes navPopSpin {
+    0% { transform: rotate(0deg) scale(1); }
+    58% { transform: rotate(180deg) scale(1.12); }
+    100% { transform: rotate(180deg) scale(1); }
+  }
+  @keyframes navPopPulse {
+    0% { transform: scale(1); }
+    42% { transform: scale(1.2); }
+    76% { transform: scale(0.94); }
+    100% { transform: none; }
+  }
+
+  .nav-item.is-popping[data-tab="input"] .nav-ico { animation: navPopTap 360ms cubic-bezier(0.22, 1.25, 0.36, 1); }
+  .nav-item.is-popping[data-tab="voice"] .nav-ico { animation: navPopBounce 380ms cubic-bezier(0.22, 1.25, 0.36, 1); }
+  .nav-item.is-popping[data-tab="ai"] .nav-ico { animation: navPopSparkle 420ms cubic-bezier(0.22, 1.25, 0.36, 1); }
+  .nav-item.is-popping[data-tab="snippets"] .nav-ico { animation: navPopTilt 380ms cubic-bezier(0.22, 1.25, 0.36, 1); }
+  .nav-item.is-popping[data-tab="appearance"] .nav-ico { animation: navPopSpin 420ms cubic-bezier(0.22, 1, 0.36, 1); }
+  .nav-item.is-popping[data-tab="dict"] .nav-ico { animation: navPopBounce 360ms cubic-bezier(0.22, 1.25, 0.36, 1); }
+  .nav-item.is-popping[data-tab="shortcuts"] .nav-ico { animation: navPopTap 360ms cubic-bezier(0.22, 1.25, 0.36, 1); }
+  .nav-item.is-popping[data-tab="updates"] .nav-ico { animation: navPopPulse 380ms cubic-bezier(0.22, 1.25, 0.36, 1); }
+
+  /* 交互控件弹性微触感（单选点、复选框、点击行、主题色胶囊） */
+  .radio-dot::after {
+    transition: transform 220ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+  .setting-row.clickable:active .radio-dot {
+    transform: scale(0.9);
+  }
+  .check-box {
+    transition: background 140ms ease, border-color 140ms ease, transform 180ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+  .check-box:active {
+    transform: scale(0.88);
+  }
+  .accent-chip {
+    transition: transform 150ms cubic-bezier(0.34, 1.56, 0.64, 1), border-color 150ms ease, background 150ms ease, box-shadow 150ms ease;
+  }
+  .accent-chip:active {
+    transform: scale(0.95);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .nav-active-pill,
+    .nav-item.is-popping .nav-ico,
+    .page-container.tab-entering .section-group {
+      animation: none !important;
+      transition-duration: 1ms !important;
+    }
   }
 
   /* Tab 切换入场微动效（仅切换分类时触发；使用 backwards + transform: none，播完自动释放 GPU 合成层，避免高 DPI 瓦片 1px 裂纹） */

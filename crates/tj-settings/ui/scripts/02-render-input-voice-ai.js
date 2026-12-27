@@ -1,10 +1,13 @@
   /* ==================== 渲染导航与顶栏 ==================== */
   function updateSidebarGlow(targetBtn) {
     const sb = $('#sidebar');
-    if (!sb) return;
-    const btn = targetBtn || sb.querySelector('.nav-item.active');
+    const nav = $('#navList');
+    if (!sb || !nav) return;
+    const pill = nav.querySelector('.nav-active-pill');
+    const btn = targetBtn || nav.querySelector('.nav-item.active');
     if (!btn) {
       sb.style.setProperty('--glow-opacity', '0');
+      if (pill) pill.style.opacity = '0';
       return;
     }
     const sbRect = sb.getBoundingClientRect();
@@ -14,33 +17,73 @@
       sb.style.setProperty('--glow-y', `${Math.round(centerY)}px`);
       sb.style.setProperty('--glow-opacity', '1');
     }
+    if (pill) {
+      const top = btn.offsetTop;
+      const height = btn.offsetHeight || 40;
+      const firstInit = !pill.dataset.ready;
+      if (firstInit) {
+        pill.style.transition = 'none';
+        pill.dataset.ready = '1';
+      }
+      pill.style.transform = `translate3d(0, ${top}px, 0)`;
+      pill.style.height = `${height}px`;
+      pill.style.opacity = '1';
+      if (firstInit) {
+        void pill.offsetHeight;
+        pill.style.transition = '';
+      }
+    }
+  }
+
+  function triggerNavIconPop(btn) {
+    if (!btn) return;
+    btn.classList.remove('is-popping');
+    void btn.offsetWidth;
+    btn.classList.add('is-popping');
+    clearTimeout(btn._popTimer);
+    btn._popTimer = setTimeout(() => btn.classList.remove('is-popping'), 420);
   }
 
   function renderNav() {
     const nav = $('#navList');
-    nav.innerHTML = NAV_ITEMS.map(item => `
-      <button class="nav-item ${state.tab === item.id && !state.search ? 'active' : ''}" data-tab="${item.id}">
-        ${item.icon}
-        <span>${item.label}</span>
-      </button>
-    `).join('');
+    if (!nav) return;
+    // 仅首次构建 DOM，后续原地切换 .active，保留弹簧滑动指示胶囊与图标点击微动效
+    if (!nav.dataset.built) {
+      nav.innerHTML = `<div class="nav-active-pill" aria-hidden="true"></div>` + NAV_ITEMS.map(item => `
+        <button class="nav-item" data-tab="${item.id}" type="button">
+          <span class="nav-ico">${item.icon}</span>
+          <span class="nav-label">${item.label}</span>
+        </button>
+      `).join('');
+      nav.dataset.built = '1';
 
+      nav.querySelectorAll('.nav-item').forEach(btn => {
+        btn.onclick = () => {
+          const nextTab = btn.dataset.tab;
+          state.tab = nextTab;
+          state.activeModal = null;
+          state.dropdownOpen = null;
+          if (state.search) {
+            state.search = '';
+            $('#searchInput').value = '';
+            $('#searchClear').classList.remove('show');
+          }
+          $('#scrollBody').scrollTop = 0;
+          triggerNavIconPop(btn);
+          render();
+        };
+      });
+    }
+
+    const activeId = state.search ? '' : state.tab;
+    let activeBtn = null;
     nav.querySelectorAll('.nav-item').forEach(btn => {
-      btn.onclick = () => {
-        state.tab = btn.dataset.tab;
-        state.activeModal = null;
-        state.dropdownOpen = null;
-        if (state.search) {
-          state.search = '';
-          $('#searchInput').value = '';
-          $('#searchClear').classList.remove('show');
-        }
-        $('#scrollBody').scrollTop = 0;
-        render();
-      };
+      const isAct = btn.dataset.tab === activeId;
+      btn.classList.toggle('active', isAct);
+      if (isAct) activeBtn = btn;
     });
 
-    requestAnimationFrame(() => updateSidebarGlow(null));
+    requestAnimationFrame(() => updateSidebarGlow(activeBtn));
   }
 
   function renderTopbar() {

@@ -292,18 +292,31 @@ impl ITfLangBarItem_Impl for LangBarModeButton_Impl {
 }
 
 impl ITfLangBarItemButton_Impl for LangBarModeButton_Impl {
-    fn OnClick(&self, click: TfLBIClick, pt: &POINT, _prcarea: *const RECT) -> Result<()> {
+    fn OnClick(&self, click: TfLBIClick, pt: &POINT, prcarea: *const RECT) -> Result<()> {
         guard_com("ITfLangBarItemButton::OnClick", (), || {
             if click == TF_LBI_CLK_RIGHT {
                 unsafe {
                     let _ = AllowSetForegroundWindow(ASFW_ANY);
                 }
+                // 优先读取任务栏按钮真实区域顶边中点；服务端(Per-Monitor v2)会再结合物理光标与任务栏区域做权威校准
+                let (ax, ay) = unsafe {
+                    if !prcarea.is_null() {
+                        let rc = *prcarea;
+                        if rc.right > rc.left && rc.bottom > rc.top {
+                            ((rc.left + rc.right) / 2, rc.top)
+                        } else {
+                            (pt.x, pt.y)
+                        }
+                    } else {
+                        (pt.x, pt.y)
+                    }
+                };
                 let cb_opt = {
                     let st = self.inner.borrow();
                     st.on_special_action.clone()
                 };
                 if let Some(cb) = cb_opt {
-                    cb(SpecialAction::ShowTrayMenu { x: pt.x, y: pt.y });
+                    cb(SpecialAction::ShowTrayMenu { x: ax, y: ay });
                 }
                 return Ok(());
             }

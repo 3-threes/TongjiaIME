@@ -4806,20 +4806,24 @@ pub(crate) unsafe extern "system" fn popup_wnd_proc(
                             id: MENU_UNPIN_TOP,
                             label: "取消固定首位".to_string(),
                             shortcut: String::new(),
+                            badge: None,
                             icon: popup_menu::MenuIcon::Unpin,
                             danger: false,
                             checked: true,
                             toggle: None,
+                            live_dot: None,
                         });
                     } else {
                         entries.push(popup_menu::MenuEntry::Item {
                             id: MENU_PIN_TOP,
                             label: "固定到首位".to_string(),
                             shortcut: String::new(),
+                            badge: None,
                             icon: popup_menu::MenuIcon::Pin,
                             danger: false,
                             checked: false,
                             toggle: None,
+                            live_dot: None,
                         });
                     }
                     if is_user_word {
@@ -4827,10 +4831,12 @@ pub(crate) unsafe extern "system" fn popup_wnd_proc(
                             id: MENU_FORGET_USER_WORD,
                             label: "忘记此学习词".to_string(),
                             shortcut: String::new(),
+                            badge: None,
                             icon: popup_menu::MenuIcon::Forget,
                             danger: false,
                             checked: false,
                             toggle: None,
+                            live_dot: None,
                         });
                     }
                     entries.push(popup_menu::MenuEntry::Separator);
@@ -4838,17 +4844,19 @@ pub(crate) unsafe extern "system" fn popup_wnd_proc(
                         id: MENU_BLOCK_WORD,
                         label: "屏蔽该词".to_string(),
                         shortcut: String::new(),
+                        badge: None,
                         icon: popup_menu::MenuIcon::Block,
                         danger: true,
                         checked: false,
                         toggle: None,
+                        live_dot: None,
                     });
 
                     let core_cb = Arc::clone(&ctx.core);
                     popup_menu::show_popup_menu(popup_menu::MenuRequest {
                         x: pt.x,
                         y: pt.y,
-                        prefer_above: false,
+                        anchor: popup_menu::MenuAnchor::Cursor { prefer_above: false },
                         accent,
                         light,
                         entries,

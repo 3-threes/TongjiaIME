@@ -7,13 +7,13 @@
   }
   .voice-aurora-stage {
     position: relative;
-    height: 106px;
+    height: 92px;
     background: var(--stage-bg);
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: flex-end;
-    padding-bottom: 18px;
+    justify-content: center;
+    padding: 12px 16px;
     gap: 8px;
     overflow: hidden;
   }
@@ -933,6 +933,9 @@
     display: inline-flex;
     align-items: center;
     gap: 2px;
+    padding: 2.5px;
+    border-radius: 9px;
+    background: var(--bg-seg-track);
   }
   .ai-range-tab {
     appearance: none;
@@ -942,23 +945,26 @@
     font-family: inherit;
     font-size: 12px;
     font-weight: 500;
-    height: 26px;
-    padding: 0 9px;
-    border-radius: 7px;
+    height: 25px;
+    padding: 0 10px;
+    border-radius: 6.5px;
     cursor: pointer;
-    transition: background 140ms ease, color 140ms ease;
+    transition: background 150ms ease, color 150ms ease, transform 120ms var(--ease-out), box-shadow 150ms ease;
+  }
+  .ai-range-tab:active {
+    transform: scale(0.95);
   }
   .ai-range-tab:hover {
     color: var(--text-primary);
-    background: var(--bg-hover);
   }
   .ai-range-tab.active {
     color: var(--text-primary);
-    background: color-mix(in srgb, var(--text-primary) 7%, transparent);
+    background: var(--bg-seg-thumb);
+    box-shadow: var(--shadow-thumb);
     font-weight: 600;
   }
   [data-theme="dark"] .ai-range-tab.active {
-    background: rgba(255, 255, 255, 0.10);
+    background: var(--bg-seg-thumb);
   }
   .ai-top-sep {
     width: 1px;

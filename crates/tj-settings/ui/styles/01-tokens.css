@@ -3,18 +3,15 @@
     --font-sans: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
     --font-mono: "Cascadia Mono", "Consolas", "SFMono-Regular", monospace;
 
-    /* 默认浅色表面（悬浮圆角侧栏 · 浅紫不规律水彩抹开晕染） */
+    /* 默认浅色表面（提纯克制冷白微光侧栏，告别杂乱多层雾晕） */
     --bg-sidebar:
-      radial-gradient(96% 42% at 78% 11%, rgba(164, 142, 244, 0.22) 0%, transparent 72%),
-      radial-gradient(112% 34% at 14% 46%, rgba(182, 160, 248, 0.20) 0%, transparent 74%),
-      radial-gradient(88% 40% at 86% 74%, rgba(152, 132, 238, 0.17) 0%, transparent 70%),
-      radial-gradient(92% 30% at 24% 96%, rgba(192, 174, 250, 0.16) 0%, transparent 72%),
-      linear-gradient(172deg, #F7F5FE 0%, #F2EEFC 55%, #F6F3FD 100%);
-    --sidebar-glow-rgb: 112, 78, 232;
-    --sidebar-text: #2F284A;
-    --sidebar-text-hover: #17122B;
-    --sidebar-muted: #585075;
-    --sidebar-hover: rgba(112, 86, 224, 0.085);
+      radial-gradient(120% 44% at 50% 0%, rgba(161, 135, 226, 0.10) 0%, transparent 72%),
+      linear-gradient(180deg, #FAF9FE 0%, #F4F3FA 100%);
+    --sidebar-glow-rgb: 124, 95, 212;
+    --sidebar-text: #35324B;
+    --sidebar-text-hover: #171528;
+    --sidebar-muted: #5C5874;
+    --sidebar-hover: rgba(124, 95, 212, 0.075);
     --bg-canvas: #F5F6FA;
     --bg-sheet: #F8F9FC;
     --bg-card: #FFFFFF;
@@ -101,9 +98,9 @@
     --accent-ctrl: #A187E2;
     --accent-soft: rgba(161, 135, 226, 0.14);
     --accent-soft-hover: rgba(161, 135, 226, 0.20);
-    --accent-text: #7C5FD4;
+    --accent-text: #684AC2;
     --accent-ring: rgba(161, 135, 226, 0.25);
-    --nav-active-bg: #A187E2;
+    --nav-active-bg: linear-gradient(135deg, #8A6FD9 0%, #7C5FD4 100%);
     --stage-bg:
       radial-gradient(90% 110% at 15% 15%, rgba(161, 135, 226, 0.24) 0%, transparent 65%),
       radial-gradient(80% 100% at 88% 85%, rgba(183, 167, 245, 0.18) 0%, transparent 65%),
@@ -118,10 +115,8 @@
   /* 强调色方案：1 浅粉 / 2 玫红 / 3 青色 / 4 曜石灰（100% 同步实时输入法候选窗 RGB） */
   :root[data-accent="1"] {
     --bg-sidebar:
-      radial-gradient(96% 42% at 78% 12%, rgba(242, 162, 188, 0.24) 0%, transparent 72%),
-      radial-gradient(110% 34% at 14% 48%, rgba(250, 214, 226, 0.26) 0%, transparent 74%),
-      radial-gradient(88% 40% at 84% 78%, rgba(242, 162, 188, 0.16) 0%, transparent 70%),
-      linear-gradient(172deg, #FFF7FA 0%, #FDF1F6 55%, #FFF6FA 100%);
+      radial-gradient(120% 44% at 50% 0%, rgba(242, 162, 188, 0.14) 0%, transparent 72%),
+      linear-gradient(180deg, #FFF9FB 0%, #FCF3F7 100%);
     --sidebar-glow-rgb: 242, 162, 188;
     --border-sidebar: rgba(242, 162, 188, 0.20);
     --sidebar-hover: rgba(242, 162, 188, 0.14);
@@ -141,10 +136,8 @@
   }
   :root[data-accent="2"] {
     --bg-sidebar:
-      radial-gradient(96% 42% at 76% 12%, rgba(208, 84, 122, 0.18) 0%, transparent 72%),
-      radial-gradient(110% 34% at 14% 48%, rgba(224, 134, 164, 0.18) 0%, transparent 74%),
-      radial-gradient(88% 40% at 84% 78%, rgba(208, 84, 122, 0.14) 0%, transparent 70%),
-      linear-gradient(172deg, #FCF3F7 0%, #F8ECF2 55%, #FBF3F7 100%);
+      radial-gradient(120% 44% at 50% 0%, rgba(208, 84, 122, 0.10) 0%, transparent 72%),
+      linear-gradient(180deg, #FDF7F9 0%, #F8EFF3 100%);
     --sidebar-glow-rgb: 208, 84, 122;
     --border-sidebar: rgba(208, 84, 122, 0.14);
     --sidebar-hover: rgba(208, 84, 122, 0.09);
@@ -164,10 +157,8 @@
   }
   :root[data-accent="3"] {
     --bg-sidebar:
-      radial-gradient(96% 42% at 78% 12%, rgba(31, 168, 154, 0.20) 0%, transparent 72%),
-      radial-gradient(110% 34% at 14% 48%, rgba(92, 206, 200, 0.18) 0%, transparent 74%),
-      radial-gradient(88% 40% at 84% 78%, rgba(31, 168, 154, 0.14) 0%, transparent 70%),
-      linear-gradient(172deg, #EEFBF9 0%, #E7F6FA 55%, #EFF9FC 100%);
+      radial-gradient(120% 44% at 50% 0%, rgba(31, 168, 154, 0.11) 0%, transparent 72%),
+      linear-gradient(180deg, #F4FCFB 0%, #EDF7F7 100%);
     --sidebar-glow-rgb: 31, 168, 154;
     --border-sidebar: rgba(31, 168, 154, 0.14);
     --sidebar-hover: rgba(31, 168, 154, 0.09);
@@ -187,10 +178,8 @@
   }
   :root[data-accent="4"] {
     --bg-sidebar:
-      radial-gradient(96% 42% at 78% 12%, rgba(132, 146, 178, 0.18) 0%, transparent 72%),
-      radial-gradient(110% 34% at 14% 48%, rgba(154, 166, 194, 0.16) 0%, transparent 74%),
-      radial-gradient(88% 40% at 84% 78%, rgba(126, 138, 168, 0.13) 0%, transparent 70%),
-      linear-gradient(172deg, #F3F5F9 0%, #ECEFF5 55%, #F2F4F8 100%);
+      radial-gradient(120% 44% at 50% 0%, rgba(96, 108, 138, 0.09) 0%, transparent 72%),
+      linear-gradient(180deg, #F7F8FB 0%, #EFF1F6 100%);
     --sidebar-glow-rgb: 46, 50, 64;
     --border-sidebar: rgba(46, 50, 64, 0.10);
     --sidebar-hover: rgba(46, 50, 64, 0.07);
@@ -211,10 +200,8 @@
   /* 深色模式 */
   :root[data-theme="dark"] {
     --bg-sidebar:
-      radial-gradient(96% 42% at 78% 11%, rgba(134, 102, 242, 0.18) 0%, transparent 72%),
-      radial-gradient(112% 34% at 14% 48%, rgba(110, 78, 224, 0.16) 0%, transparent 74%),
-      radial-gradient(88% 40% at 86% 78%, rgba(146, 112, 248, 0.14) 0%, transparent 70%),
-      linear-gradient(172deg, #1E1B2F 0%, #1B182A 55%, #1E1B2D 100%);
+      radial-gradient(120% 42% at 50% 0%, rgba(142, 114, 240, 0.11) 0%, transparent 72%),
+      linear-gradient(180deg, #1E1F2A 0%, #1B1C26 100%);
     --sidebar-glow-rgb: 158, 132, 252;
     --sidebar-text: rgba(240, 242, 250, 0.84);
     --sidebar-text-hover: #FFFFFF;
@@ -302,7 +289,7 @@
     --accent-soft-hover: rgba(161, 135, 226, 0.28);
     --accent-text: #C4B3F8;
     --accent-ring: rgba(161, 135, 226, 0.30);
-    --nav-active-bg: #A187E2;
+    --nav-active-bg: linear-gradient(135deg, #8B70DA 0%, #7C5FD4 100%);
     --stage-bg:
       radial-gradient(90% 110% at 15% 15%, rgba(161, 135, 226, 0.22) 0%, transparent 65%),
       linear-gradient(135deg, #211F32 0%, #1E202E 55%, #1D2130 100%);

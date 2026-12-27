@@ -187,11 +187,12 @@
     align-items: center;
     justify-content: center;
     min-width: 24px;
-    height: 24px;
+    height: 23px;
     padding: 0 7px;
     border-radius: 6px;
     background: var(--bg-kbd);
     border: 1px solid var(--border-control);
+    box-shadow: 0 1px 0 var(--border-control);
     font-family: var(--font-mono);
     font-size: 11.5px;
     font-weight: 500;
