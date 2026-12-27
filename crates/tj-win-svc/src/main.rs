@@ -4815,6 +4815,11 @@ impl ServiceCore {
     fn on_toolbar_action(&self, action: toolbar::ToolbarAction, x: i32, y: i32) {
         match action {
             toolbar::ToolbarAction::OpenMenu => {
+                // 再次点击 Logo 时直接取消关闭菜单，不再闪一下重开
+                if popup_menu::is_visible_or_just_dismissed(260) {
+                    popup_menu::hide_popup_menu();
+                    return;
+                }
                 let (sid, chinese, cn_punct) = {
                     let disp = self.display.lock().unwrap();
                     (

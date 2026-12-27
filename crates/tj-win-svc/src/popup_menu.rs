@@ -1,9 +1,9 @@
-//! 桐家输入法 · Win11 现代白瓷浮岛自绘弹出菜单
+//! 桐家输入法 · Win11 极简白瓷自绘弹出菜单
 //! - 同时服务于「右下角任务栏图标右键菜单」「悬浮工具栏菜单」与「候选窗右键菜单」
 //! - 全程 WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW（绝不抢焦点）
-//! - 32bpp 预乘 Alpha (PARGB) 多层物理柔影 + 14dp 精致圆角 + 1px 受光内棱 + DirectWrite 锐利绘字
-//! - Per-Monitor v2 物理坐标精准锚定：任务栏四向自适应固定停靠外沿 10dp，工具栏按外框上下/左右自动对齐
-//! - 110ms 轻盈淡入上浮动画 + 鼠标悬停行平滑滑移反馈（静止自动停表 0% CPU）
+//! - 32bpp 预乘 Alpha (PARGB) 柔和物理投影 + 12dp 精致圆角 + DirectWrite 锐利绘字
+//! - Per-Monitor v2 物理坐标精准锚定：任务栏四向自适应固定停靠外沿 10dp，工具栏按外框上下/左右对齐
+//! - 零多余动画、零花哨选色：顶部 3 联格保持纯净中性浅底深字，即点即出、干脆利落
 
 use crate::{argb, dp, dpf, rgb, to_wide, Theme};
 use std::cell::RefCell;
@@ -55,7 +55,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, FindWindowW, GetCursorPos, GetWindowRect, KillTimer,
-    LoadCursorW, PostMessageW, RegisterClassW, SetCursor, SetTimer, ShowWindow,
+    LoadCursorW, PostMessageW, RegisterClassW, SetCursor, SetTimer, SetWindowPos, ShowWindow,
     UpdateLayeredWindow, CS_HREDRAW, CS_VREDRAW, HWND_TOPMOST, IDC_ARROW, IDC_HAND, MA_NOACTIVATE,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA, WM_APP,
     WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_RBUTTONDOWN,
@@ -69,12 +69,10 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 const WM_APP_SHOW_MENU: u32 = WM_APP + 21;
 const WM_APP_HIDE_MENU: u32 = WM_APP + 22;
 const TIMER_DISMISS_ID: usize = 201;
-const TIMER_ANIM_ID: usize = 202;
 
-/// 阴影透明外边距（dp），确保柔和多层投影绝不被窗口边缘裁切
-const SHADOW_PAD_X_DP: f32 = 16.0;
-const SHADOW_PAD_TOP_DP: f32 = 12.0;
-const SHADOW_PAD_BOTTOM_DP: f32 = 20.0;
+const SHADOW_PAD_X_DP: f32 = 14.0;
+const SHADOW_PAD_TOP_DP: f32 = 10.0;
+const SHADOW_PAD_BOTTOM_DP: f32 = 18.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[allow(dead_code)]
@@ -120,6 +118,7 @@ pub(crate) struct QuickTile {
     pub id: u32,
     pub glyph: String,
     pub caption: String,
+    #[allow(dead_code)]
     pub active: bool,
 }
 
@@ -167,27 +166,17 @@ struct HitZone {
 struct MenuRuntime {
     hwnd: isize,
     visible: bool,
+    /// 上一次由外部点击关闭菜单的时刻（用于工具栏 Logo 二次点击时直接收起而不重开）
+    last_dismiss_at: Option<Instant>,
     hover_key: Option<HitKey>,
-    /// 行悬停柔和滑移动画状态（局部坐标 Y 与透明度）
-    hover_row_y: f32,
-    hover_row_alpha: f32,
-    hover_row_target_y: f32,
-    hover_row_has_target: bool,
-    /// 弹出 110ms 轻盈淡入上浮动画
-    open_started: Option<Instant>,
-    open_from_below: bool,
-    anim_running: bool,
     dpi: u32,
     accent: u8,
     light: bool,
-    /// 可见卡片宽高（不含阴影）
     card_w: i32,
     card_h: i32,
-    /// 窗口透明边距（像素）
     pad_x: i32,
     pad_top: i32,
     pad_bottom: i32,
-    /// 可见卡片最终屏幕左上角坐标（不含阴影）
     card_screen_x: i32,
     card_screen_y: i32,
     entries: Vec<MenuEntry>,
@@ -205,22 +194,16 @@ impl Default for MenuRuntime {
         Self {
             hwnd: 0,
             visible: false,
+            last_dismiss_at: None,
             hover_key: None,
-            hover_row_y: 0.0,
-            hover_row_alpha: 0.0,
-            hover_row_target_y: 0.0,
-            hover_row_has_target: false,
-            open_started: None,
-            open_from_below: true,
-            anim_running: false,
             dpi: 96,
             accent: 0,
             light: true,
             card_w: 236,
             card_h: 200,
-            pad_x: 16,
-            pad_top: 12,
-            pad_bottom: 20,
+            pad_x: 14,
+            pad_top: 10,
+            pad_bottom: 18,
             card_screen_x: 0,
             card_screen_y: 0,
             entries: Vec::new(),
@@ -455,26 +438,8 @@ fn colorref_to_argb(c: COLORREF) -> u32 {
 }
 
 #[inline]
-fn argb_to_colorref(c: u32) -> COLORREF {
-    let r = ((c >> 16) & 0xFF) as u8;
-    let g = ((c >> 8) & 0xFF) as u8;
-    let b = (c & 0xFF) as u8;
-    rgb(r, g, b)
-}
-
-#[inline]
 fn with_alpha(c: u32, alpha: u8) -> u32 {
     (c & 0x00FF_FFFF) | ((alpha as u32) << 24)
-}
-
-#[inline]
-fn blend_argb(base: u32, over: u32, t: f32) -> u32 {
-    let t = t.clamp(0.0, 1.0);
-    let inv = 1.0 - t;
-    let r = (((base >> 16) & 0xFF) as f32 * inv + ((over >> 16) & 0xFF) as f32 * t).round() as u8;
-    let g = (((base >> 8) & 0xFF) as f32 * inv + ((over >> 8) & 0xFF) as f32 * t).round() as u8;
-    let b = ((base & 0xFF) as f32 * inv + (over & 0xFF) as f32 * t).round() as u8;
-    argb(255, r, g, b)
 }
 
 unsafe fn with_pargb_graphics(
@@ -501,7 +466,7 @@ unsafe fn with_pargb_graphics(
     GdipDisposeImage(bmp as *mut GpImage);
 }
 
-/// 必须在主 UI 线程初始化一次，创建隐藏的白瓷浮岛自绘弹出菜单窗口
+/// 必须在主 UI 线程初始化一次，创建隐藏的自绘弹出菜单窗口
 pub(crate) unsafe fn init_popup_menu_window() {
     let hinst = GetModuleHandleW(null());
     let cls = to_wide("TongjiaModernPopupMenuV2");
@@ -538,11 +503,27 @@ pub(crate) unsafe fn init_popup_menu_window() {
     }
 }
 
-/// 线程安全弹出自定义白瓷浮岛菜单
+/// 判断菜单当前是否可见，或在最近 `within_ms` 毫秒内刚因外部点击（例如再点一次工具栏 Logo）关闭
+pub(crate) fn is_visible_or_just_dismissed(within_ms: u128) -> bool {
+    let mut g = rt().lock().unwrap();
+    if g.visible {
+        return true;
+    }
+    if let Some(t) = g.last_dismiss_at {
+        if t.elapsed().as_millis() <= within_ms {
+            g.last_dismiss_at = None;
+            return true;
+        }
+    }
+    false
+}
+
+/// 线程安全弹出自定义菜单
 pub(crate) fn show_popup_menu(req: MenuRequest) {
     let hwnd = {
         let mut guard = rt().lock().unwrap();
         let h = guard.hwnd;
+        guard.last_dismiss_at = None;
         guard.pending_show = Some(req);
         h
     };
@@ -652,7 +633,6 @@ unsafe fn fill_dot(g: *mut GpGraphics, cx: f32, cy: f32, r: f32, color: u32) {
     GdipDeleteBrush(brush as *mut GpBrush);
 }
 
-/// 顶栏「中文标点 / 英文标点」几何居中矢量图标
 unsafe fn draw_quick_punct_glyph(g: *mut GpGraphics, r: RECT, dpi: u32, chinese: bool, color: u32) {
     let cx = (r.left + r.right) as f32 * 0.5;
     let cy = (r.top + r.bottom) as f32 * 0.5;
@@ -698,13 +678,12 @@ unsafe fn draw_quick_punct_glyph(g: *mut GpGraphics, r: RECT, dpi: u32, chinese:
     GdipDeletePen(pen);
 }
 
-/// 精致 Win11 圆端抗锯齿 14.5dp 矢量图标（含专属录音笔、实时字幕与修正后的输入板图标）
 unsafe fn draw_menu_icon(g: *mut GpGraphics, icon: MenuIcon, cx: f32, cy: f32, s: f32, color: u32) {
     if icon == MenuIcon::None {
         return;
     }
     let mut pen: *mut GpPen = null_mut();
-    let stroke = (s * 0.118).clamp(1.4, 2.0);
+    let stroke = (s * 0.112).clamp(1.35, 1.9);
     GdipCreatePen1(color, stroke, UnitPixel, &mut pen);
     GdipSetPenStartCap(pen, LineCapRound);
     GdipSetPenEndCap(pen, LineCapRound);
@@ -746,10 +725,9 @@ unsafe fn draw_menu_icon(g: *mut GpGraphics, icon: MenuIcon, cx: f32, cy: f32, s
             GdipDrawLine(g, pen, cx + s * 0.26, cy + s * 0.05, cx + s * 0.14, cy + s * 0.28);
         }
         MenuIcon::Toolbar => {
-            // 精致圆角矩形悬浮条图标 + 内部三个微型控件点
             let w = s * 0.84;
             let h = s * 0.44;
-            stroke_round_rect(g, pen, cx - w * 0.5, cy - h * 0.5, w, h, s * 0.16);
+            stroke_round_rect(g, pen, cx - w * 0.5, cy - h * 0.5, w, h, s * 0.14);
             let dr = (s * 0.068).max(1.0);
             fill_dot(g, cx - s * 0.20, cy, dr, color);
             fill_dot(g, cx, cy, dr, color);
@@ -765,13 +743,11 @@ unsafe fn draw_menu_icon(g: *mut GpGraphics, icon: MenuIcon, cx: f32, cy: f32, s
             GdipDrawLine(g, pen, cx - s * 0.16, cy + s * 0.39, cx + s * 0.16, cy + s * 0.39);
         }
         MenuIcon::Recorder => {
-            // 专属 AI 录音笔：同心圆外环 + 居中实心录音点
             let ro = s * 0.36;
             GdipDrawEllipse(g, pen, cx - ro, cy - ro, ro * 2.0, ro * 2.0);
             fill_dot(g, cx, cy, (s * 0.15).max(1.8), color);
         }
         MenuIcon::Subtitle => {
-            // 专属实时双语字幕：宽屏圆角字幕框 + 两行交错双语字幕条
             let w = s * 0.82;
             let h = s * 0.62;
             stroke_round_rect(g, pen, cx - w * 0.5, cy - h * 0.5, w, h, s * 0.15);
@@ -781,7 +757,6 @@ unsafe fn draw_menu_icon(g: *mut GpGraphics, icon: MenuIcon, cx: f32, cy: f32, s
             GdipDrawLine(g, pen, cx + s * 0.01, cy + s * 0.14, cx + s * 0.24, cy + s * 0.14);
         }
         MenuIcon::Panel => {
-            // 统一「输入板」图标：圆角输入面板 + 上方短语横条 + 下方短条与右侧符号微点（与设置页一致）
             let w = s * 0.78;
             let h = s * 0.72;
             stroke_round_rect(g, pen, cx - w * 0.5, cy - h * 0.5, w, h, s * 0.16);
@@ -878,7 +853,7 @@ unsafe fn draw_mini_toggle(
     }
 }
 
-/// 纯函数定位引擎：根据锚点类型、物理工作区与显示器矩形计算卡片左上角 `(card_x, card_y)` 与弹出方向 `from_below`
+/// 纯函数定位引擎：根据锚点类型、物理工作区与显示器矩形计算卡片左上角 `(card_x, card_y)` 与方向
 pub(crate) fn compute_menu_position(
     anchor: MenuAnchor,
     anchor_pt: POINT,
@@ -901,7 +876,6 @@ pub(crate) fn compute_menu_position(
             let tight_max_x = (work.right - win_w - gap).max(tight_min_x);
             let tight_min_y = work.top + gap;
             let tight_max_y = (work.bottom - win_h - gap).max(tight_min_y);
-            // 自动判别任务栏处于显示器哪一侧（Win11 默认在底部，亦兼容上/左/右任务栏）
             let bottom_bar = (monitor.bottom - work.bottom).max(0);
             let top_bar = (work.top - monitor.top).max(0);
             let right_bar = (monitor.right - work.right).max(0);
@@ -920,7 +894,6 @@ pub(crate) fn compute_menu_position(
                 let y = (anchor_pt.y - win_h / 2).clamp(min_y, max_y);
                 (x, y, true)
             } else {
-                // 底部任务栏（或自动隐藏任务栏）：紧贴工作区底缘上方 10dp，水平以图标为中心对齐
                 let x = (anchor_pt.x - win_w / 2).clamp(min_x, max_x);
                 let y = (work.bottom - win_h - gap).clamp(tight_min_y, tight_max_y);
                 (x, y, true)
@@ -957,44 +930,29 @@ pub(crate) fn compute_menu_position(
                 if above >= cy_min {
                     (x, above.clamp(cy_min, cy_max), true)
                 } else {
-                    ((x), (anchor_pt.y + gap).clamp(cy_min, cy_max), false)
+                    (x, (anchor_pt.y + gap).clamp(cy_min, cy_max), false)
                 }
             } else {
                 let below = anchor_pt.y + dp(4, dpi);
                 if below + win_h <= work.bottom - margin {
                     (x, below.clamp(cy_min, cy_max), false)
                 } else {
-                    (x, (anchor_pt.y - win_h - dp(4, dpi)).clamp(cy_min, cy_max), true)
+                    (
+                        x,
+                        (anchor_pt.y - win_h - dp(4, dpi)).clamp(cy_min, cy_max),
+                        true,
+                    )
                 }
             }
         }
     }
 }
 
-/// 在 Per-Monitor v2 进程里校准任务栏右键的权威物理坐标，彻底根治 DPI 虚拟化宿主传错坐标或 `(0, 0)` 的 Bug
 unsafe fn resolve_taskbar_physical_point(fallback_x: i32, fallback_y: i32) -> POINT {
     let mut cur = POINT { x: 0, y: 0 };
     if GetCursorPos(&mut cur) != 0 {
-        let mon = MonitorFromPoint(cur, MONITOR_DEFAULTTONEAREST);
-        let mut mi: MONITORINFO = std::mem::zeroed();
-        mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
-        if !mon.is_null() && GetMonitorInfoW(mon, &mut mi) != 0 {
-            let m = mi.rcMonitor;
-            let w = mi.rcWork;
-            let pad = 64;
-            let near_taskbar = cur.y >= w.bottom - pad
-                || cur.y <= w.top + pad
-                || cur.x <= w.left + pad
-                || cur.x >= w.right - pad
-                || (cur.x >= m.left && cur.x <= m.right && cur.y >= m.top && cur.y <= m.bottom);
-            if near_taskbar {
-                return cur;
-            }
-        }
         return cur;
     }
-
-    // 极端键盘触发兜底：直接查询主任务栏窗口右下区域
     let tray_cls = to_wide("Shell_TrayWnd");
     let tray_hwnd = FindWindowW(tray_cls.as_ptr(), null());
     if !tray_hwnd.is_null() {
@@ -1169,12 +1127,6 @@ unsafe fn layout_and_show(hwnd: HWND) {
     let (work, monitor) = if !mon.is_null() && GetMonitorInfoW(mon, &mut mi) != 0 {
         (mi.rcWork, mi.rcMonitor)
     } else {
-        let fallback = RECT {
-            left: 0,
-            top: 0,
-            right: 1920,
-            bottom: 1080,
-        };
         (
             RECT {
                 left: 0,
@@ -1182,11 +1134,16 @@ unsafe fn layout_and_show(hwnd: HWND) {
                 right: 1920,
                 bottom: 1032,
             },
-            fallback,
+            RECT {
+                left: 0,
+                top: 0,
+                right: 1920,
+                bottom: 1080,
+            },
         )
     };
 
-    let (card_x, card_y, from_below) =
+    let (card_x, card_y, _) =
         compute_menu_position(req.anchor, anchor_pt, card_w, card_h, work, monitor, dpi);
 
     let sh_pad_x = dpf(SHADOW_PAD_X_DP, dpi).ceil() as i32;
@@ -1196,12 +1153,8 @@ unsafe fn layout_and_show(hwnd: HWND) {
     {
         let mut g = rt().lock().unwrap();
         g.visible = true;
+        g.last_dismiss_at = None;
         g.hover_key = None;
-        g.hover_row_alpha = 0.0;
-        g.hover_row_has_target = false;
-        g.open_started = Some(Instant::now());
-        g.open_from_below = from_below;
-        g.anim_running = true;
         g.dpi = dpi;
         g.accent = req.accent;
         g.light = req.light;
@@ -1223,7 +1176,7 @@ unsafe fn layout_and_show(hwnd: HWND) {
 
     render_layered_menu(hwnd);
     ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-    let _ = windows_sys::Win32::UI::WindowsAndMessaging::SetWindowPos(
+    SetWindowPos(
         hwnd,
         HWND_TOPMOST,
         0,
@@ -1233,81 +1186,22 @@ unsafe fn layout_and_show(hwnd: HWND) {
         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
     );
     SetTimer(hwnd, TIMER_DISMISS_ID, 28, None);
-    SetTimer(hwnd, TIMER_ANIM_ID, 16, None);
 }
 
-unsafe fn hide_internal(hwnd: HWND) {
+unsafe fn hide_internal(hwnd: HWND, record_outside_dismiss: bool) {
     KillTimer(hwnd, TIMER_DISMISS_ID);
-    KillTimer(hwnd, TIMER_ANIM_ID);
     {
         let mut g = rt().lock().unwrap();
         g.visible = false;
         g.hover_key = None;
-        g.hover_row_alpha = 0.0;
-        g.hover_row_has_target = false;
-        g.open_started = None;
-        g.anim_running = false;
         g.on_pick = None;
+        g.last_dismiss_at = if record_outside_dismiss {
+            Some(Instant::now())
+        } else {
+            None
+        };
     }
     ShowWindow(hwnd, SW_HIDE);
-}
-
-unsafe fn ensure_anim_timer(hwnd: HWND) {
-    let should_start = {
-        let mut g = rt().lock().unwrap();
-        if !g.anim_running && g.visible {
-            g.anim_running = true;
-            true
-        } else {
-            false
-        }
-    };
-    if should_start {
-        SetTimer(hwnd, TIMER_ANIM_ID, 16, None);
-    }
-}
-
-unsafe fn tick_animation(hwnd: HWND) {
-    let keep_going = {
-        let mut g = rt().lock().unwrap();
-        if !g.visible {
-            g.anim_running = false;
-            false
-        } else {
-            let mut active = false;
-            if let Some(t0) = g.open_started {
-                if t0.elapsed().as_secs_f32() < 0.125 {
-                    active = true;
-                } else {
-                    g.open_started = None;
-                }
-            }
-            let target_alpha = if g.hover_row_has_target { 1.0 } else { 0.0 };
-            let da = target_alpha - g.hover_row_alpha;
-            if da.abs() > 0.015 {
-                g.hover_row_alpha += da * 0.34;
-                active = true;
-            } else {
-                g.hover_row_alpha = target_alpha;
-            }
-            if g.hover_row_has_target {
-                let dy = g.hover_row_target_y - g.hover_row_y;
-                if dy.abs() > 0.35 {
-                    g.hover_row_y += dy * 0.38;
-                    active = true;
-                } else {
-                    g.hover_row_y = g.hover_row_target_y;
-                }
-            }
-            g.anim_running = active;
-            active
-        }
-    };
-
-    render_layered_menu(hwnd);
-    if !keep_going {
-        KillTimer(hwnd, TIMER_ANIM_ID);
-    }
 }
 
 unsafe fn render_layered_menu(hwnd: HWND) {
@@ -1323,10 +1217,6 @@ unsafe fn render_layered_menu(hwnd: HWND) {
         card_screen_x,
         card_screen_y,
         hover_key,
-        hover_row_y,
-        hover_row_alpha,
-        open_progress,
-        open_from_below,
         entries,
         hits,
         sep_ys,
@@ -1335,14 +1225,6 @@ unsafe fn render_layered_menu(hwnd: HWND) {
         if !g.visible {
             return;
         }
-        let open_p = match g.open_started {
-            Some(t0) => {
-                let t = (t0.elapsed().as_secs_f32() / 0.115).clamp(0.0, 1.0);
-                // cubic ease-out
-                1.0 - (1.0 - t).powi(3)
-            }
-            None => 1.0,
-        };
         (
             g.dpi.max(96),
             g.accent,
@@ -1355,10 +1237,6 @@ unsafe fn render_layered_menu(hwnd: HWND) {
             g.card_screen_x,
             g.card_screen_y,
             g.hover_key,
-            g.hover_row_y,
-            g.hover_row_alpha,
-            open_p,
-            g.open_from_below,
             g.entries.clone(),
             g.hits.clone(),
             g.sep_ys.clone(),
@@ -1392,79 +1270,74 @@ unsafe fn render_layered_menu(hwnd: HWND) {
     let oy = pad_top as f32;
     let cw = card_w as f32;
     let ch = card_h as f32;
-    let r_card = dpf(14.0, dpi);
-    let r_item = dpf(9.0, dpi);
+    let r_card = dpf(12.0, dpi);
+    let r_item = dpf(8.0, dpi);
     let r_tile = dpf(10.0, dpi);
     let inner_pad = dp(10, dpi);
     let icon_col = dp(24, dpi);
     let icon_sz = dpf(14.5, dpi);
 
-    // 更清晰锐利的图标墨色（响应反馈：浅色更深黑、深色更清晰）
+    // 统一克制中性配色（顶部 3 联格与菜单行不切换彩色选色，保持纯粹干净的高对比深墨字）
     let icon_ink = if light {
-        argb(255, 45, 48, 64)
+        argb(255, 36, 39, 54)
     } else {
-        argb(255, 224, 226, 238)
+        argb(255, 228, 230, 242)
+    };
+    let neutral_hover_bg = if light {
+        argb(255, 241, 242, 247)
+    } else {
+        argb(255, 48, 49, 64)
     };
     let danger_text = if light { rgb(198, 46, 66) } else { rgb(255, 134, 148) };
     let danger_argb = if light { argb(255, 198, 46, 66) } else { argb(255, 255, 134, 148) };
     let danger_hover_bg = if light { argb(255, 253, 236, 238) } else { argb(255, 76, 42, 50) };
 
-    let tile_idle_bg = if light {
-        argb(255, 243, 244, 249)
+    // 顶部 3 联格：固定纯净浅灰白底 + 淡灰细边，无彩色选色切换（与用户确认图一一致）
+    let tile_bg = if light {
+        argb(255, 245, 246, 250)
     } else {
         argb(255, 43, 44, 58)
     };
-    let tile_active_bg = if light {
-        blend_argb(theme.surface, theme.brand, 0.14)
-    } else {
-        blend_argb(theme.surface, theme.brand, 0.24)
-    };
     let tile_hover_bg = if light {
-        blend_argb(theme.surface, theme.brand, 0.21)
+        argb(255, 237, 239, 246)
     } else {
-        blend_argb(theme.surface, theme.brand, 0.32)
+        argb(255, 53, 55, 72)
     };
-    let tile_active_border = if light {
-        blend_argb(theme.surface, theme.brand, 0.40)
+    let tile_border = if light {
+        argb(255, 229, 231, 240)
     } else {
-        blend_argb(theme.surface, theme.brand, 0.50)
-    };
-    let tile_idle_border = if light {
-        argb(255, 228, 230, 240)
-    } else {
-        argb(255, 62, 63, 82)
+        argb(255, 62, 64, 82)
     };
     let badge_bg = if light {
-        argb(255, 242, 243, 249)
+        argb(255, 243, 244, 249)
     } else {
         argb(255, 46, 48, 64)
     };
     let badge_border = if light {
-        argb(255, 226, 228, 238)
+        argb(255, 228, 230, 239)
     } else {
         argb(255, 66, 68, 86)
     };
-    let brand_text_col = argb_to_colorref(theme.brand_strong);
     let badge_text_col = if light { rgb(90, 96, 116) } else { rgb(180, 186, 206) };
 
     let mut text_cmds: Vec<MenuTextCmd> = Vec::with_capacity(hits.len() * 2);
 
     with_pargb_graphics(dib_bits as *mut u8, win_w, win_h, |gp| {
-        // 1. 多层物理漫射投影（冷墨基底，自然落地无生硬灰框）
+        // 1. 柔和多层物理投影
         let shadow_rgb = if light { (18u8, 20u8, 38u8) } else { (0u8, 0u8, 0u8) };
         let layers: [(f32, f32, u8); 4] = if light {
             [
-                (10.0, 9.0, 9),
-                (6.0, 5.5, 13),
-                (3.0, 3.0, 16),
-                (1.0, 1.2, 18),
+                (9.0, 8.0, 9),
+                (5.5, 5.0, 13),
+                (2.8, 2.6, 16),
+                (1.0, 1.0, 18),
             ]
         } else {
             [
-                (11.0, 10.0, 26),
-                (6.5, 6.0, 34),
-                (3.2, 3.0, 40),
-                (1.2, 1.2, 46),
+                (10.0, 9.0, 26),
+                (6.0, 5.5, 34),
+                (3.0, 2.8, 40),
+                (1.0, 1.0, 46),
             ]
         };
         for (spread_dp, dy_dp, a) in layers {
@@ -1481,10 +1354,8 @@ unsafe fn render_layered_menu(hwnd: HWND) {
             );
         }
 
-        // 2. 白瓷 / 深烟紫卡片主表面（全不透明，保证 DirectWrite 文字 100% 锐利）
+        // 2. 卡片实底 + 1px 细腻外接触环
         fill_round_rect(gp, ox, oy, cw, ch, r_card, theme.surface);
-
-        // 3. 1px 柔和接触外环 + 顶部受光内棱
         let outer_ring = if light {
             argb(24, 22, 24, 42)
         } else {
@@ -1495,17 +1366,7 @@ unsafe fn render_layered_menu(hwnd: HWND) {
         stroke_round_rect(gp, rpen, ox + 0.5, oy + 0.5, cw - 1.0, ch - 1.0, r_card);
         GdipDeletePen(rpen);
 
-        let top_highlight = if light {
-            argb(230, 255, 255, 255)
-        } else {
-            argb(28, 255, 255, 255)
-        };
-        let mut hpen: *mut GpPen = null_mut();
-        GdipCreatePen1(top_highlight, 1.0, UnitPixel, &mut hpen);
-        GdipDrawLine(gp, hpen, ox + r_card, oy + 1.2, ox + cw - r_card, oy + 1.2);
-        GdipDeletePen(hpen);
-
-        // 4. 极淡缩进分割线
+        // 3. 缩进分割线
         for &ly in &sep_ys {
             let mut pen: *mut GpPen = null_mut();
             GdipCreatePen1(theme.hairline, 1.0, UnitPixel, &mut pen);
@@ -1520,28 +1381,7 @@ unsafe fn render_layered_menu(hwnd: HWND) {
             GdipDeletePen(pen);
         }
 
-        // 5. 平滑滑移的行悬停柔底（在各行间顺滑跟随）
-        if hover_row_alpha > 0.02 {
-            let is_danger_hover = match hover_key {
-                Some(HitKey::Row(eidx)) => matches!(
-                    entries.get(eidx),
-                    Some(MenuEntry::Item { danger: true, .. })
-                ),
-                _ => false,
-            };
-            let base_hover = if is_danger_hover {
-                danger_hover_bg
-            } else {
-                theme.hover_bg
-            };
-            let hover_col = with_alpha(base_hover, (hover_row_alpha.clamp(0.0, 1.0) * 255.0) as u8);
-            let rx = ox + dp(8, dpi) as f32;
-            let rw = cw - dp(16, dpi) as f32;
-            let rh = dp(33, dpi) as f32;
-            fill_round_rect(gp, rx, oy + hover_row_y, rw, rh, r_item, hover_col);
-        }
-
-        // 6. 渲染快捷状态格 & 菜单行
+        // 4. 渲染顶部 3 联格与菜单行（直接静止无滑移、无花哨选色）
         for z in &hits {
             let r = RECT {
                 left: z.rect.left + pad_x,
@@ -1560,22 +1400,11 @@ unsafe fn render_layered_menu(hwnd: HWND) {
                     };
                     let rw = (r.right - r.left) as f32;
                     let rh = (r.bottom - r.top) as f32;
-                    let bg = if is_hover {
-                        tile_hover_bg
-                    } else if tile.active {
-                        tile_active_bg
-                    } else {
-                        tile_idle_bg
-                    };
+                    let bg = if is_hover { tile_hover_bg } else { tile_bg };
                     fill_round_rect(gp, r.left as f32, r.top as f32, rw, rh, r_tile, bg);
 
-                    let border_c = if tile.active || is_hover {
-                        tile_active_border
-                    } else {
-                        tile_idle_border
-                    };
                     let mut bpen: *mut GpPen = null_mut();
-                    GdipCreatePen1(border_c, 1.0, UnitPixel, &mut bpen);
+                    GdipCreatePen1(tile_border, 1.0, UnitPixel, &mut bpen);
                     stroke_round_rect(
                         gp,
                         bpen,
@@ -1587,8 +1416,8 @@ unsafe fn render_layered_menu(hwnd: HWND) {
                     );
                     GdipDeletePen(bpen);
 
-                    let glyph_col = if tile.active { brand_text_col } else { theme.text };
-                    let cap_col = if tile.active { brand_text_col } else { theme.text_dim };
+                    let glyph_col = theme.text;
+                    let cap_col = theme.text_dim;
 
                     let gr = RECT {
                         left: r.left,
@@ -1644,13 +1473,24 @@ unsafe fn render_layered_menu(hwnd: HWND) {
                         continue;
                     };
 
-                    let icon_color = if *danger {
-                        danger_argb
-                    } else if *checked || *toggle == Some(true) || live_dot.is_some() || is_hover {
-                        theme.brand_strong
-                    } else {
-                        icon_ink
-                    };
+                    if is_hover {
+                        let hbg = if *danger {
+                            danger_hover_bg
+                        } else {
+                            neutral_hover_bg
+                        };
+                        fill_round_rect(
+                            gp,
+                            r.left as f32,
+                            r.top as f32,
+                            (r.right - r.left) as f32,
+                            (r.bottom - r.top) as f32,
+                            r_item,
+                            hbg,
+                        );
+                    }
+
+                    let icon_color = if *danger { danger_argb } else { icon_ink };
                     let cx = (r.left + inner_pad) as f32 + icon_sz * 0.5;
                     let cy = (r.top + r.bottom) as f32 * 0.5;
                     draw_menu_icon(gp, *icon, cx, cy, icon_sz, icon_color);
@@ -1703,7 +1543,15 @@ unsafe fn render_layered_menu(hwnd: HWND) {
                         fill_round_rect(gp, bx, by, bw, bh, bh * 0.5, badge_bg);
                         let mut bpen: *mut GpPen = null_mut();
                         GdipCreatePen1(badge_border, 1.0, UnitPixel, &mut bpen);
-                        stroke_round_rect(gp, bpen, bx + 0.5, by + 0.5, bw - 1.0, bh - 1.0, bh * 0.5);
+                        stroke_round_rect(
+                            gp,
+                            bpen,
+                            bx + 0.5,
+                            by + 0.5,
+                            bw - 1.0,
+                            bh - 1.0,
+                            bh * 0.5,
+                        );
                         GdipDeletePen(bpen);
                         text_cmds.push(MenuTextCmd {
                             text: btext.clone(),
@@ -1748,23 +1596,19 @@ unsafe fn render_layered_menu(hwnd: HWND) {
     });
     GdiFlush();
 
-    // 淡入上浮位移（4dp → 0dp）与整体透明度
-    let slide_px = ((1.0 - open_progress) * dpf(4.5, dpi)).round() as i32;
-    let dy_anim = if open_from_below { slide_px } else { -slide_px };
     let dst = POINT {
         x: card_screen_x - pad_x,
-        y: card_screen_y - pad_top + dy_anim,
+        y: card_screen_y - pad_top,
     };
     let size = SIZE {
         cx: win_w,
         cy: win_h,
     };
     let src = POINT { x: 0, y: 0 };
-    let alpha_u8 = ((0.18 + 0.82 * open_progress).clamp(0.0, 1.0) * 255.0).round() as u8;
     let blend = BLENDFUNCTION {
         BlendOp: AC_SRC_OVER_U8,
         BlendFlags: 0,
-        SourceConstantAlpha: alpha_u8,
+        SourceConstantAlpha: 255,
         AlphaFormat: AC_SRC_ALPHA as u8,
     };
     UpdateLayeredWindow(
@@ -1785,13 +1629,13 @@ unsafe fn render_layered_menu(hwnd: HWND) {
     ReleaseDC(null_mut(), screen_dc);
 }
 
-fn hit_test_entry(client_x: i32, client_y: i32) -> Option<(HitKey, u32, RECT)> {
+fn hit_test_entry(client_x: i32, client_y: i32) -> Option<(HitKey, u32)> {
     let g = rt().lock().unwrap();
     let lx = client_x - g.pad_x;
     let ly = client_y - g.pad_top;
     for z in &g.hits {
         if lx >= z.rect.left && lx <= z.rect.right && ly >= z.rect.top && ly <= z.rect.bottom {
-            return Some((z.key, z.cmd_id, z.rect));
+            return Some((z.key, z.cmd_id));
         }
     }
     None
@@ -1811,7 +1655,7 @@ unsafe extern "system" fn menu_wnd_proc(
             0
         }
         WM_APP_HIDE_MENU => {
-            hide_internal(hwnd);
+            hide_internal(hwnd, false);
             0
         }
         WM_SETCURSOR => {
@@ -1822,28 +1666,12 @@ unsafe extern "system" fn menu_wnd_proc(
         WM_MOUSEMOVE => {
             let x = (lparam & 0xFFFF) as i16 as i32;
             let y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
-            let hit = hit_test_entry(x, y);
-            let (changed, need_anim) = {
+            let next_key = hit_test_entry(x, y).map(|(k, _)| k);
+            let changed = {
                 let mut g = rt().lock().unwrap();
-                let next_key = hit.map(|(k, _, _)| k);
                 let c = g.hover_key != next_key;
                 g.hover_key = next_key;
-                match hit {
-                    Some((HitKey::Row(_), _, rc)) => {
-                        let ty = rc.top as f32;
-                        if !g.hover_row_has_target || g.hover_row_alpha < 0.05 {
-                            g.hover_row_y = ty;
-                        }
-                        g.hover_row_target_y = ty;
-                        g.hover_row_has_target = true;
-                        (c, true)
-                    }
-                    _ => {
-                        let was = g.hover_row_has_target;
-                        g.hover_row_has_target = false;
-                        (c, was || g.hover_row_alpha > 0.02)
-                    }
-                }
+                c
             };
             let mut tme = TRACKMOUSEEVENT {
                 cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
@@ -1852,26 +1680,18 @@ unsafe extern "system" fn menu_wnd_proc(
                 dwHoverTime: 0,
             };
             TrackMouseEvent(&mut tme);
-            if need_anim {
-                ensure_anim_timer(hwnd);
-            }
             if changed {
                 render_layered_menu(hwnd);
             }
             0
         }
         WM_MOUSELEAVE => {
-            let (changed, need_anim) = {
+            let changed = {
                 let mut g = rt().lock().unwrap();
                 let c = g.hover_key.is_some();
                 g.hover_key = None;
-                let was = g.hover_row_has_target;
-                g.hover_row_has_target = false;
-                (c, was || g.hover_row_alpha > 0.02)
+                c
             };
-            if need_anim {
-                ensure_anim_timer(hwnd);
-            }
             if changed {
                 render_layered_menu(hwnd);
             }
@@ -1881,18 +1701,16 @@ unsafe extern "system" fn menu_wnd_proc(
         WM_LBUTTONUP => {
             let x = (lparam & 0xFFFF) as i16 as i32;
             let y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
-            let picked = hit_test_entry(x, y).map(|(_, id, _)| id);
+            let picked = hit_test_entry(x, y).map(|(_, id)| id);
             let cb = { rt().lock().unwrap().on_pick.clone() };
-            hide_internal(hwnd);
+            hide_internal(hwnd, false);
             if let (Some(id), Some(f)) = (picked, cb) {
                 f(id);
             }
             0
         }
         WM_TIMER => {
-            if wparam == TIMER_ANIM_ID {
-                tick_animation(hwnd);
-            } else if wparam == TIMER_DISMISS_ID {
+            if wparam == TIMER_DISMISS_ID {
                 let ldown = (GetAsyncKeyState(VK_LBUTTON as i32) as u16 & 0x8000) != 0;
                 let rdown = (GetAsyncKeyState(VK_RBUTTON as i32) as u16 & 0x8000) != 0;
                 let edown = (GetAsyncKeyState(VK_ESCAPE as i32) as u16 & 0x8000) != 0;
@@ -1912,7 +1730,7 @@ unsafe extern "system" fn menu_wnd_proc(
                     (jc, je, cr)
                 };
                 if just_esc {
-                    hide_internal(hwnd);
+                    hide_internal(hwnd, false);
                 } else if just_click {
                     let mut pt: POINT = std::mem::zeroed();
                     GetCursorPos(&mut pt);
@@ -1921,7 +1739,7 @@ unsafe extern "system" fn menu_wnd_proc(
                         && pt.y >= card_rect.top
                         && pt.y <= card_rect.bottom;
                     if !inside {
-                        hide_internal(hwnd);
+                        hide_internal(hwnd, true);
                     }
                 }
             }
@@ -1937,7 +1755,7 @@ mod tests {
 
     #[test]
     fn taskbar_tray_anchors_10dp_above_bottom_taskbar_at_150_dpi() {
-        let dpi = 144; // 150%
+        let dpi = 144;
         let monitor = RECT {
             left: 0,
             top: 0,
@@ -1952,7 +1770,6 @@ mod tests {
         };
         let win_w = 360;
         let win_h = 560;
-        // 点击右下角任务栏图标内（y=1412 落入任务栏内部）
         let (x, y, from_below) = compute_menu_position(
             MenuAnchor::TaskbarTray,
             POINT { x: 2420, y: 1412 },
@@ -1975,7 +1792,6 @@ mod tests {
             right: 1920,
             bottom: 1080,
         };
-        // 顶部任务栏
         let work_top = RECT {
             left: 0,
             top: 48,
@@ -1994,7 +1810,6 @@ mod tests {
         assert!(!from_below);
         assert_eq!(y_top, work_top.top + dp(10, 96));
 
-        // 右侧任务栏
         let work_right = RECT {
             left: 0,
             top: 0,
@@ -2027,7 +1842,6 @@ mod tests {
             right: 1920,
             bottom: 1032,
         };
-        // 工具栏停在右下角 -> 菜单右对齐工具栏右缘、贴其正上方 8dp
         let tb_bottom_right = RECT {
             left: 1640,
             top: 960,
@@ -2049,7 +1863,6 @@ mod tests {
         assert_eq!(x1, tb_bottom_right.right - 240);
         assert_eq!(y1, tb_bottom_right.top - 360 - dp(8, 96));
 
-        // 工具栏拖到左上角贴顶 -> 自动翻到工具栏正下方 8dp 且左对齐
         let tb_top_left = RECT {
             left: 24,
             top: 16,
