@@ -304,6 +304,8 @@
       if (step === 2) {
         requestAnimationFrame(() => { const el = $('#obTryInput'); if (el) el.focus(); });
       }
+      mask.onclick = (e) => { if (e.target === mask) finishOb(); };
+      mask.classList.add('open');
       return;
     }
 

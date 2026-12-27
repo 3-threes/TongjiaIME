@@ -211,14 +211,28 @@ async function runCdpRegression(browserExe, htmlFile) {
         const hasRepair = Boolean(document.getElementById('btnRepairIme')) && Boolean(document.getElementById('btnRestartSvc'));
         const obBtn = document.getElementById('btnOpenOnboarding');
         if (obBtn) obBtn.click();
+        const mask = document.getElementById('sheetMask');
         const box = document.getElementById('sheetBox');
-        const hasOb = Boolean(box && box.innerText.includes('选择常用输入方案'));
-        const skipBtn = document.getElementById('btnObSkip');
-        if (skipBtn) skipBtn.click();
-        return { noStandaloneStatsExport, hasChannel, hasRepair, hasOb };
+        const maskCs = mask ? getComputedStyle(mask) : null;
+        const step0Ok = Boolean(
+          mask && mask.classList.contains('open')
+          && maskCs && maskCs.visibility === 'visible'
+          && box && box.innerText.includes('选择常用输入方案')
+        );
+        const nextBtn1 = document.getElementById('btnObNext');
+        if (nextBtn1) nextBtn1.click();
+        const step1Ok = Boolean(box && box.innerText.includes('按需开启语音与 AI'));
+        const nextBtn2 = document.getElementById('btnObNext');
+        if (nextBtn2) nextBtn2.click();
+        const step2Ok = Boolean(box && box.innerText.includes('记住这 2 个键就够了'));
+        const doneBtn = document.getElementById('btnObNext');
+        if (doneBtn) doneBtn.click();
+        const obClosed = Boolean(mask && !mask.classList.contains('open'));
+        const hasOb = step0Ok && step1Ok && step2Ok;
+        return { noStandaloneStatsExport, hasChannel, hasRepair, hasOb, step0Ok, step1Ok, step2Ok, obClosed };
       })()`);
       assert.ok(
-        releaseReadinessCheck.noStandaloneStatsExport && releaseReadinessCheck.hasChannel && releaseReadinessCheck.hasRepair && releaseReadinessCheck.hasOb,
+        releaseReadinessCheck.noStandaloneStatsExport && releaseReadinessCheck.hasChannel && releaseReadinessCheck.hasRepair && releaseReadinessCheck.hasOb && releaseReadinessCheck.obClosed,
         `[${theme}] Release readiness UI check failed: ${JSON.stringify(releaseReadinessCheck)}`
       );
 
