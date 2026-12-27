@@ -274,19 +274,7 @@ impl ITfLangBarItem_Impl for LangBarModeButton_Impl {
         guard_com_err(
             "ITfLangBarItem::GetTooltipString",
             windows::Win32::Foundation::E_FAIL,
-            || {
-                let st = self.inner.borrow();
-                let tip = if st.caps_on {
-                    "桐家输入法 · 大写英文 (CapsLock)"
-                } else if st.chinese && st.traditional {
-                    "桐家输入法 · 通用繁体 (Ctrl+Shift+F 切简体)"
-                } else if st.chinese {
-                    "桐家输入法 · 简体中文 (Ctrl+Shift+F 切繁体)"
-                } else {
-                    "桐家输入法 · 英文"
-                };
-                Ok(BSTR::from(tip))
-            },
+            || Ok(BSTR::from("桐家输入法·单击右键输入法设置")),
         )
     }
 }
